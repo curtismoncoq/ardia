@@ -40,14 +40,15 @@ trap 'rm -rf "$work"' EXIT
 
 echo "==> GPUI port"
 port_commit="$(git -C "$gpui" rev-parse HEAD 2>/dev/null || echo unknown)"
-port_dirty="$(git -C "$gpui" status --porcelain -- version.env crates Cargo.toml Cargo.lock engine third_party 2>/dev/null | awk 'NR <= 5' || true)"
+port_dirty="$(git -C "$gpui" status --porcelain -- version.env crates Cargo.toml Cargo.lock engine third_party apps/server/src/marketplace/official-bootstrap.json 2>/dev/null | awk 'NR <= 5' || true)"
 echo "port $gpui at $port_commit${port_dirty:+ + uncommitted changes}"
 if [ -n "$port_dirty" ] && [ "${GPUI_ALLOW_DIRTY:-0}" != 1 ]; then
   echo "$port_dirty" >&2
   die "the GPUI port has uncommitted changes (above): a release builds a commit (GPUI_ALLOW_DIRTY=1 for a local candidate)"
 fi
-cmp -s "$gpui/apps/browser/official-plugins.json" "$root/apps/browser/official-plugins.json" \
-  || die "the port's apps/browser/official-plugins.json (compiled into the GPUI app) isn't this release's pin"
+official_bootstrap=apps/server/src/marketplace/official-bootstrap.json
+cmp -s "$gpui/$official_bootstrap" "$root/$official_bootstrap" \
+  || die "the port's $official_bootstrap (compiled into the GPUI app) isn't this release's pin"
 python3 -I - "$port_entitlements" "$release_entitlements" <<'PY' || die "the port's entitlements ask for something the release doesn't sign with (above)"
 import plistlib, sys
 port, *release = (plistlib.load(open(path, "rb")) for path in sys.argv[1:])

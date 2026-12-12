@@ -328,7 +328,7 @@ impl Manager {
                 }
             })
             .collect();
-        for soon in crate::plugins::folders::bundled_coming_soon() {
+        for soon in self.programs.coming_soon() {
             if !crate::plugins::folders::experiment_on(&soon.experiment)
                 || shown.iter().any(|plugin| plugin.name == soon.name)
             {
@@ -552,7 +552,7 @@ impl Manager {
 
     fn user_removal_identity_on_disk(&self, id: &str) -> Option<RemovalIdentity> {
         let dir = self.folder(id)?;
-        let hash = super::super::discovery::load(&dir, id)
+        let hash = super::super::discovery::load(&dir, id, &self.programs.reservations())
             .and_then(Result::ok)
             .map(|manifest| manifest.capability_hash())
             .unwrap_or_default();

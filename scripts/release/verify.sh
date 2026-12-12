@@ -42,15 +42,18 @@ release_feed="$(plutil -extract SUFeedURL raw "$release_plist")"
 ! plutil -extract ArdiaBuiltInPlugins json -o /dev/null "$app/Contents/Info.plist" 2>/dev/null || die "Info.plist still lists built-in plugins"
 recorded_pin="$(plutil -extract ArdiaOfficialPlugins json -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
 [ -n "$recorded_pin" ] || die "Info.plist has no ArdiaOfficialPlugins, so Install has nothing to fetch and verify against"
-expected_pin="$(python3 -I "$root/scripts/release/official-plugins.py" signed-pin)"
+frozen_catalog="$(cd "$(dirname "$app")/.." && pwd -P)/official-catalog.frozen.json"
+[ -f "$frozen_catalog" ] && [ ! -L "$frozen_catalog" ] || die "no $frozen_catalog: export-sign.sh freezes the official catalog the app is signed with"
+official_plugins=(python3 -I "$root/scripts/release/official-plugins.py" --pin "$frozen_catalog")
+expected_pin="$("${official_plugins[@]}" signed-pin)"
 python3 -I -c 'import json, sys; sys.exit(0 if json.loads(sys.argv[1]) == json.loads(sys.argv[2]) else 1)' "$recorded_pin" "$expected_pin" \
-  || die "Info.plist's ArdiaOfficialPlugins isn't apps/browser/official-plugins.json"
+  || die "Info.plist's ArdiaOfficialPlugins doesn't match the official catalog frozen at export ($frozen_catalog)"
 recorded_registry="$(plutil -extract ArdiaProgramRegistry json -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
 [ -n "$recorded_registry" ] || die "Info.plist has no ArdiaProgramRegistry"
-python3 -I "$root/scripts/release/official-plugins.py" verify-registry "$recorded_registry" \
+"${official_plugins[@]}" verify-registry "$recorded_registry" \
   || die "Info.plist's ArdiaProgramRegistry doesn't match the pin's reserved programs and legacy installs"
 pinned="$(mktemp -d /tmp/ac-verify-pin.XXXXXX)"
-python3 -I "$root/scripts/release/official-plugins.py" fixtures "$pinned" >/dev/null || { rm -rf "$pinned"; die "the pinned official plugins couldn't be fetched and verified against the pin"; }
+"${official_plugins[@]}" fixtures "$pinned" >/dev/null || { rm -rf "$pinned"; die "the pinned official plugins couldn't be fetched and verified against the pin"; }
 "$root/scripts/release/official-signatures.sh" "$pinned" || { rm -rf "$pinned"; die "a pinned official plugin has a program whose signature is invalid or another team's"; }
 rm -rf "$pinned"
 [ -f "$app/Contents/Resources/Extensions/ublock/manifest.json" ] || die "no uBlock Origin in the app"
