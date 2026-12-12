@@ -69,6 +69,7 @@ pub struct MarketplaceState {
     pub official_seq: u64,
     pub official_digest: Option<String>,
     pub official_key_id: Option<String>,
+    pub retired_official_keys: BTreeSet<String>,
     pub community_seq: u64,
 }
 
@@ -107,6 +108,14 @@ pub fn read_state(data_dir: &Path) -> MarketplaceState {
             .get("officialKeyId")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        retired_official_keys: doc
+            .get("retiredOfficialKeys")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
         community_seq: doc.get("communitySeq").and_then(Value::as_u64).unwrap_or(0),
     }
 }
@@ -115,10 +124,16 @@ pub fn write_state(data_dir: &Path, state: &MarketplaceState) -> std::io::Result
     let dir = marketplace_dir(data_dir);
     std::fs::create_dir_all(&dir)?;
     let tmp = dir.join(".state.json.tmp");
+    let retired: Vec<&str> = state
+        .retired_official_keys
+        .iter()
+        .map(String::as_str)
+        .collect();
     let body = json!({
         "officialSeq": state.official_seq,
         "officialDigest": state.official_digest,
         "officialKeyId": state.official_key_id,
+        "retiredOfficialKeys": retired,
         "communitySeq": state.community_seq,
     })
     .to_string();
@@ -276,12 +291,30 @@ fn payload_digest(text: &str) -> String {
         .collect()
 }
 
-fn check_rollback(envelope: &CatalogEnvelope, state: &MarketplaceState) -> Result<(), String> {
-    if state
-        .official_key_id
-        .as_deref()
-        .is_some_and(|seen| seen != envelope.key_id)
+fn check_rollback(
+    envelope: &CatalogEnvelope,
+    state: &MarketplaceState,
+    ring: &[TrustedKey],
+) -> Result<(), String> {
+    if state.retired_official_keys.contains(&envelope.key_id) {
+        return Err(format!(
+            "catalog rollback rejected: key {} was retired",
+            envelope.key_id
+        ));
+    }
+    if let Some(seen) = state.official_key_id.as_deref()
+        && seen != envelope.key_id
     {
+        let seen_pos = ring.iter().position(|key| key.key_id == seen);
+        let next_pos = ring.iter().position(|key| key.key_id == envelope.key_id);
+        if let (Some(seen_idx), Some(next_idx)) = (seen_pos, next_pos)
+            && next_idx < seen_idx
+        {
+            return Err(format!(
+                "catalog rollback rejected: key {} is older than {}",
+                envelope.key_id, seen
+            ));
+        }
         return Ok(());
     }
     if envelope.seq < state.official_seq {
@@ -395,11 +428,16 @@ pub fn ingest_official_catalog(
         return Err(format!("catalog expired at {}", envelope.expires_at));
     }
     let mut state = read_state(data_dir);
-    check_rollback(&envelope, &state)?;
+    check_rollback(&envelope, &state, ring)?;
     let dir = marketplace_dir(data_dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("failed to create marketplace dir: {e}"))?;
     let sealed = format!("{}\n{}", signature.trim(), envelope.payload_json);
     publish(&dir, OFFICIAL_CACHE, sealed.as_bytes())?;
+    if let Some(previous) = state.official_key_id.as_ref()
+        && previous != &envelope.key_id
+    {
+        state.retired_official_keys.insert(previous.clone());
+    }
     state.official_seq = envelope.seq;
     state.official_digest = Some(payload_digest(&envelope.payload_json));
     state.official_key_id = Some(envelope.key_id.clone());
@@ -431,7 +469,7 @@ fn cached_envelope(
     if envelope.expires_at <= now {
         return Err(format!("catalog expired at {}", envelope.expires_at));
     }
-    check_rollback(&envelope, &read_state(data_dir))?;
+    check_rollback(&envelope, &read_state(data_dir), ring)?;
     Ok(envelope)
 }
 
@@ -1120,6 +1158,21 @@ mod tests {
         let state = read_state(dir.path());
         assert_eq!(state.official_seq, 1);
         assert_eq!(state.official_key_id.as_deref(), Some("official-2027"));
+        assert!(state.retired_official_keys.contains("official-2026"));
+        assert!(
+            ingest(&first, 900, "0.9.1")
+                .unwrap_err()
+                .contains("retired")
+        );
+        assert!(
+            ingest(&first, 901, "0.9.9")
+                .unwrap_err()
+                .contains("retired")
+        );
+        assert_eq!(
+            read_state(dir.path()).official_key_id.as_deref(),
+            Some("official-2027")
+        );
         assert!(
             ingest(&second, 1, "0.9.3")
                 .unwrap_err()
@@ -1129,6 +1182,19 @@ mod tests {
         assert_eq!(
             official_catalog_with(dir.path(), &ring, now()),
             ingest(&second, 2, "0.9.3").unwrap()
+        );
+
+        let fresh = tempfile::tempdir().unwrap();
+        let fresh_ingest = |signer: &Signer25519, seq: u64, version: &str| {
+            let text = catalog(seq, "2027-01-01T00:00:00Z", version)
+                .replace("official-test", &signer.ring[0].key_id);
+            ingest_official_catalog(fresh.path(), &text, Some(&signer.sign(&text)), &ring, now())
+        };
+        fresh_ingest(&second, 1, "0.9.2").unwrap();
+        assert!(
+            fresh_ingest(&first, 999, "0.9.1")
+                .unwrap_err()
+                .contains("older")
         );
     }
 
