@@ -1163,7 +1163,7 @@ mod tests {
         let sig_header = signer.sign(&body);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let served = body.clone();
+        let served = body;
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut req = [0u8; 1024];

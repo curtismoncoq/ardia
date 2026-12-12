@@ -335,10 +335,10 @@ impl Manager {
                 continue;
             }
             shown.push(OfficialPlugin {
-                name: soon.name.clone(),
-                title: soon.title.clone(),
-                blurb: soon.blurb.clone(),
-                icon: soon.icon.clone(),
+                name: soon.name,
+                title: soon.title,
+                blurb: soon.blurb,
+                icon: soon.icon,
                 state: OfficialPluginState::ComingSoon,
                 version: None,
                 update: None,
