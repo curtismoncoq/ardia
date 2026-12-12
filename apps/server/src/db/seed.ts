@@ -2,7 +2,13 @@ import { and, eq, sql } from "drizzle-orm";
 import type { KeyMaterial } from "../config.ts";
 import { createPostgresDatabase, type AppDatabase } from "./client.ts";
 import { runMigrations } from "./migrate.ts";
-import { pluginArtifacts, pluginReleases, plugins } from "./schema.ts";
+import {
+  pluginArtifacts,
+  pluginReleases,
+  plugins,
+  type LegacyInstallJson,
+  type TelemetryDisclosureJson,
+} from "./schema.ts";
 import {
   CATALOG_LOCK_NAMESPACE,
   hasCatalogSnapshot,
@@ -22,8 +28,8 @@ type BootstrapPlugin = {
   release?: string;
   artifacts: Record<string, BootstrapArtifact>;
   preselected?: boolean;
-  legacyInstall?: { program: string; root: string; current: string };
-  telemetry?: { title: string; items: string[] };
+  legacyInstall?: LegacyInstallJson;
+  telemetry?: TelemetryDisclosureJson;
   anchorAliases?: string[];
   reservedPrograms?: string[];
   example?: string;
