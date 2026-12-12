@@ -48,6 +48,7 @@ import {
   validateTierManifestRules,
   verifyGitHubRepoOwnership,
   type DownloadOptions,
+  type GitHubReleaseAsset,
   type HostResolver,
   type UrlGuardOptions,
 } from "./ingest.ts";
@@ -64,6 +65,7 @@ import {
   PLUGIN_FOLDER_PLATFORMS,
   resolveCompatibleRelease,
   SUPPORTED_PLATFORMS,
+  type ResolvableArtifact,
 } from "./semver.ts";
 
 export const MAX_WEBHOOK_BODY_BYTES = 25 * 1024 * 1024;
@@ -229,14 +231,6 @@ function communityFolderAssets<T extends { platform: string }>(tier: PluginTier,
   return tier === "community" ? candidates.filter((candidate) => PLUGIN_FOLDER_PLATFORMS.has(candidate.platform)) : candidates;
 }
 
-type ResolvedArtifact = {
-  platform: string;
-  file: string;
-  downloadUrl: string;
-  sha256: string;
-  sizeBytes: number;
-};
-
 type NewRelease = typeof pluginReleases.$inferInsert;
 
 type GitHubReleaseWebhook = {
@@ -246,7 +240,7 @@ type GitHubReleaseWebhook = {
     tag_name?: string;
     html_url?: string;
     body?: string;
-    assets?: { name: string; browser_download_url: string; size?: number; digest?: string | null }[];
+    assets?: GitHubReleaseAsset[];
   };
 };
 
@@ -260,7 +254,7 @@ type ArtifactCandidate = {
 };
 
 type ArtifactResolution =
-  | { ok: true; artifacts: ResolvedArtifact[]; manifestVersion: number }
+  | { ok: true; artifacts: ResolvableArtifact[]; manifestVersion: number }
   | { ok: false; error: string; problems?: string[] };
 
 function canonicalJson(value: unknown): string {
@@ -308,7 +302,7 @@ async function resolveReleaseArtifacts(opts: {
   }
 
   const mustInspect = tier === "community" || !supplied;
-  const artifacts: ResolvedArtifact[] = [];
+  const artifacts: ResolvableArtifact[] = [];
   const inspected: { platform: string; manifest: Record<string, unknown> }[] = [];
   for (const candidate of candidates) {
     const inspectable = isInspectableArtifact(candidate);
@@ -399,12 +393,14 @@ function isUniqueViolation(error: unknown): boolean {
 async function insertReleaseWithArtifacts(
   db: AppDatabase,
   release: NewRelease & { id: string },
-  artifacts: ResolvedArtifact[],
+  artifacts: ResolvableArtifact[],
   now: Date,
   afterInsert?: (tx: DbTransaction) => Promise<void>,
+  lockTier?: PluginTier,
 ): Promise<"inserted" | "duplicate"> {
   try {
     await db.transaction(async (tx) => {
+      if (lockTier) await acquireCatalogLock(tx, lockTier);
       await tx.insert(pluginReleases).values(release);
       await tx.insert(pluginArtifacts).values(
         artifacts.map((artifact) => ({
@@ -988,6 +984,7 @@ export function createMarketplaceRoutes(deps: MarketplaceRouteDeps) {
               snapshotSeq = (await rebuildCatalogSnapshotInTransaction(tx, "official", config.officialKey, now)).seq;
             }
           : undefined,
+        autoPublish ? "official" : undefined,
         );
       } catch (error) {
         return refusalResponse(error, set);
@@ -1102,6 +1099,7 @@ export function createMarketplaceRoutes(deps: MarketplaceRouteDeps) {
       let snapshotSeq: number | null = null;
       try {
         snapshotSeq = await db.transaction(async (tx) => {
+          if (parsed.data.decision === "approve") await acquireCatalogLock(tx, plugin.tier);
           const updated = await tx
             .update(pluginReleases)
             .set({
