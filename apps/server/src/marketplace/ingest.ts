@@ -6,7 +6,17 @@ import type { PluginTier } from "../db/schema.ts";
 import { isGitHubRepo, isPluginSlug, isSemver, isSha256, MAX_MANIFEST_VERSION } from "./semver.ts";
 
 export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+export const MAX_COMMUNITY_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+export const MAX_COMMUNITY_EXPANDED_BYTES = 200 * 1024 * 1024;
 export const MAX_MANIFEST_BYTES = 256 * 1024;
+
+export function maxDownloadBytesForTier(tier: PluginTier): number {
+  return tier === "official" ? MAX_DOWNLOAD_BYTES : MAX_COMMUNITY_DOWNLOAD_BYTES;
+}
+
+export function maxExpandedBytesForTier(tier: PluginTier): number {
+  return tier === "official" ? 1024 * 1024 * 1024 : MAX_COMMUNITY_EXPANDED_BYTES;
+}
 export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 120_000;
 export const PLUGIN_MANIFEST_ASSET = "plugin.json";
 const MAX_REDIRECTS = 5;
@@ -358,11 +368,11 @@ export type InspectedArtifactDownload = VerifiedArtifactDownload & {
 
 export async function downloadAndInspectArtifact(
   rawUrl: string,
-  opts: DownloadOptions & { expectedSha256?: string; pluginSlug: string },
+  opts: DownloadOptions & { expectedSha256?: string; pluginSlug: string; maxExpandedBytes?: number },
 ): Promise<InspectedArtifactDownload> {
   const hash = createHash("sha256");
   const maxBytes = Math.min(opts.maxBytes ?? MAX_DOWNLOAD_BYTES, MAX_DOWNLOAD_BYTES);
-  const scanner = new GzipTarManifestScanner(opts.pluginSlug);
+  const scanner = new GzipTarManifestScanner(opts.pluginSlug, opts.maxExpandedBytes);
   let downloaded: { sizeBytes: number; finalUrl: string };
   try {
     downloaded = await streamDownload(rawUrl, opts, maxBytes, async (chunk) => {
@@ -509,7 +519,10 @@ export class TarManifestReader {
   private readonly folders = new Set<string>([""]);
   private readonly files = new Set<string>();
 
-  constructor(private readonly top: string) {}
+  constructor(
+    private readonly top: string,
+    private readonly maxExpandedBytes = MAX_ARCHIVE_EXPANDED_BYTES,
+  ) {}
 
   push(chunk: Uint8Array): void {
     let at = 0;
@@ -619,8 +632,8 @@ export class TarManifestReader {
     }
     if (relative.length === 0) throw new Error(`${path} isn't inside ${this.top}/`);
     this.total += size;
-    if (this.total > MAX_ARCHIVE_EXPANDED_BYTES) {
-      throw new Error(`the archive unpacks to more than ${MAX_ARCHIVE_EXPANDED_BYTES >> 20} MB`);
+    if (this.total > this.maxExpandedBytes) {
+      throw new Error(`the archive unpacks to more than ${this.maxExpandedBytes >> 20} MB`);
     }
     if (relative.length > 1) this.makeFolders(relative.slice(0, -1));
     if (this.folders.has(joined)) throw new Error(`${path} is both a file and a folder`);
@@ -705,8 +718,9 @@ export class GzipTarManifestScanner {
   private expanded = 0;
   private crc = 0;
 
-  constructor(top: string) {
-    const tar = new TarManifestReader(top);
+  constructor(top: string, maxExpandedBytes = MAX_ARCHIVE_EXPANDED_BYTES) {
+    const expandedLimit = Math.min(maxExpandedBytes, MAX_ARCHIVE_EXPANDED_BYTES);
+    const tar = new TarManifestReader(top, expandedLimit);
     this.tar = tar;
     const stream = new DecompressionStream("deflate-raw");
     this.writer = stream.writable.getWriter();
@@ -717,8 +731,8 @@ export class GzipTarManifestScanner {
           const { done, value } = await reader.read();
           if (done) return;
           this.expanded += value.byteLength;
-          if (this.expanded > MAX_ARCHIVE_EXPANDED_BYTES) {
-            throw new Error(`the download unpacks to more than ${MAX_ARCHIVE_EXPANDED_BYTES >> 20} MB`);
+          if (this.expanded > expandedLimit) {
+            throw new Error(`the download unpacks to more than ${expandedLimit >> 20} MB`);
           }
           this.crc = crc32(value, this.crc);
           tar.push(value);

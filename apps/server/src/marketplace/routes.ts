@@ -35,6 +35,8 @@ import { CATALOG_SIGNATURE_HEADER, verifyGitHubWebhookSignature } from "./crypto
 import {
   downloadAndHashArtifact,
   downloadAndInspectArtifact,
+  maxDownloadBytesForTier,
+  maxExpandedBytesForTier,
   extractDigestSha256,
   extractVersionFromTag,
   fetchGitHubReleaseByTag,
@@ -324,10 +326,17 @@ async function resolveReleaseArtifacts(opts: {
         });
         continue;
       }
+      const tierMaxBytes = maxDownloadBytesForTier(tier);
+      const maxBytes = opts.downloadOpts.maxBytes
+        ? Math.min(opts.downloadOpts.maxBytes, tierMaxBytes)
+        : tierMaxBytes;
+      const maxExpandedBytes = maxExpandedBytesForTier(tier);
       let verified: { sha256: string; sizeBytes: number };
       if (inspectable) {
         const result = await downloadAndInspectArtifact(candidate.downloadUrl, {
           ...opts.downloadOpts,
+          maxBytes,
+          maxExpandedBytes,
           expectedSha256: candidate.sha256,
           pluginSlug: slug,
         });
@@ -336,6 +345,7 @@ async function resolveReleaseArtifacts(opts: {
       } else {
         verified = await downloadAndHashArtifact(candidate.downloadUrl, {
           ...opts.downloadOpts,
+          maxBytes,
           expectedSha256: candidate.sha256,
         });
       }

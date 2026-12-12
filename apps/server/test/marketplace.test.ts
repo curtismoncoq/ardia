@@ -31,6 +31,11 @@ import {
   downloadAndInspectArtifact,
   inferPlatformFromAssetName,
   isNonPublicAddress,
+  MAX_COMMUNITY_DOWNLOAD_BYTES,
+  MAX_COMMUNITY_EXPANDED_BYTES,
+  MAX_DOWNLOAD_BYTES,
+  maxDownloadBytesForTier,
+  maxExpandedBytesForTier,
   pinnedRequest,
   selectPlatformAssets,
   TarManifestReader,
@@ -1500,5 +1505,13 @@ describe("official bootstrap reconcile", () => {
     expect(await dbHandle.db.select().from(pluginReleases).where(eq(pluginReleases.id, "rel-cli-0.11.0"))).toEqual([]);
     expect(await dbHandle.db.select().from(pluginArtifacts).where(eq(pluginArtifacts.releaseId, "rel-cli-0.11.0"))).toEqual([]);
     expect(await officialSeq()).toBe(firstSeq + 1);
+  });
+
+  test("community tier caps artifact downloads and expanded archives below official limits", () => {
+    expect(maxDownloadBytesForTier("community")).toBe(MAX_COMMUNITY_DOWNLOAD_BYTES);
+    expect(maxDownloadBytesForTier("official")).toBe(MAX_DOWNLOAD_BYTES);
+    expect(maxDownloadBytesForTier("community")).toBeLessThan(maxDownloadBytesForTier("official"));
+    expect(maxExpandedBytesForTier("community")).toBe(MAX_COMMUNITY_EXPANDED_BYTES);
+    expect(maxExpandedBytesForTier("community")).toBeLessThan(maxExpandedBytesForTier("official"));
   });
 });
