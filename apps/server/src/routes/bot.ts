@@ -1,3 +1,4 @@
+import type { DiscordBotRuntime } from "../../../bot/src/runtime-types.ts";
 import { Elysia } from "elysia";
 import { getSessionUser, type AppAuth } from "../auth/index.ts";
 import { evaluateAdminAccess } from "../auth/rbac.ts";
@@ -50,12 +51,7 @@ export function createEmbeddedBotController(
     return createStandbyBotController(false);
   }
 
-  type EmbeddedRuntime = {
-    stop(): Promise<void>;
-    isReady(): boolean;
-    modelId: string;
-  };
-  let runtime: EmbeddedRuntime | null = null;
+  let runtime: DiscordBotRuntime | null = null;
   let starting: Promise<void> | null = null;
   let stopRequested = false;
   let startedAt: string | null = null;
@@ -89,7 +85,7 @@ export function createEmbeddedBotController(
         process.env.DISCORD_BOT_RUNTIME_MODULE ??
         new URL("../../../bot/src/runtime.ts", import.meta.url).href;
       const mod = (await import(specifier)) as {
-        startDiscordBotRuntime: () => Promise<EmbeddedRuntime>;
+        startDiscordBotRuntime: () => Promise<DiscordBotRuntime>;
       };
       const started = await mod.startDiscordBotRuntime();
       if (stopRequested) {

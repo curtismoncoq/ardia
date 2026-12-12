@@ -396,6 +396,10 @@ export function createAuthRoutes(deps: { db: AppDatabase; auth: AppAuth; config:
         set.status = 400;
         return { error: "Invalid role" };
       }
+      if (nextRole !== "member" && !target.emailVerified) {
+        set.status = 400;
+        return { error: "Cannot assign privileged roles to an unverified user" };
+      }
       if (target.id === actor!.id && nextRole !== "owner") {
         set.status = 400;
         return { error: "Owners cannot demote themselves" };

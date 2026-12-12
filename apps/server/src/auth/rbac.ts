@@ -84,17 +84,17 @@ export function canSubmitCommunityPlugin(user: AuthUser | null): boolean {
 }
 
 export function canReviewCommunityPlugin(user: AuthUser | null): boolean {
-  return Boolean(user && !user.banned && !user.isAnonymous && hasMinRole(user.role, "admin"));
+  return Boolean(user && !user.banned && !user.isAnonymous && user.emailVerified && hasMinRole(user.role, "admin"));
 }
 
 export function canManageOfficialPlugin(user: AuthUser | null): boolean {
-  return Boolean(user && !user.banned && !user.isAnonymous && user.role === "owner");
+  return Boolean(user && !user.banned && !user.isAnonymous && user.emailVerified && user.role === "owner");
 }
 
 export function canKillPlugin(user: AuthUser | null): boolean {
-  return Boolean(user && !user.banned && !user.isAnonymous && user.role === "owner");
+  return Boolean(user && !user.banned && !user.isAnonymous && user.emailVerified && user.role === "owner");
 }
 
 export function canManageRoles(user: AuthUser | null): boolean {
-  return Boolean(user && !user.banned && !user.isAnonymous && user.role === "owner");
+  return Boolean(user && !user.banned && !user.isAnonymous && user.emailVerified && user.role === "owner");
 }

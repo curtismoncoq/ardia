@@ -6,12 +6,9 @@ import { createBotModel } from "./model.js";
 import { createReleaseStatusTracker } from "./releaseStatus.js";
 import { RepositoryCache } from "./repository.js";
 import { shutdownTelemetry, startTelemetry } from "./telemetry.js";
+import type { DiscordBotRuntime } from "./runtime-types.js";
 
-export type DiscordBotRuntime = {
-  modelId: string;
-  isReady(): boolean;
-  stop(): Promise<void>;
-};
+export type { DiscordBotRuntime } from "./runtime-types.js";
 
 export async function startDiscordBotRuntime(): Promise<DiscordBotRuntime> {
   const config = loadConfig();

@@ -3,6 +3,13 @@ import { createHmac } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { createServerApp } from "../src/app.ts";
 import { createAuth } from "../src/auth/index.ts";
+import {
+  canKillPlugin,
+  canManageOfficialPlugin,
+  canManageRoles,
+  canReviewCommunityPlugin,
+  type AuthUser,
+} from "../src/auth/rbac.ts";
 import { loadConfig, type ServerConfig } from "../src/config.ts";
 import { createPgliteDatabase, type DatabaseHandle } from "../src/db/client.ts";
 import { runMigrations } from "../src/db/migrate.ts";
@@ -268,6 +275,18 @@ describe("ardia unified server (bun + elysia + postgres + better auth + marketpl
     });
     expect(memberTriesPromote.status).toBe(403);
 
+    const ownerPromotesUnverified = await reqJson(app, `/api/admin/users/${adminUserId}/role`, {
+      method: "PATCH",
+      cookie: ownerCookie,
+      body: { role: "admin" },
+    });
+    expect(ownerPromotesUnverified.status).toBe(400);
+
+    await dbHandle.db
+      .update(userTable)
+      .set({ emailVerified: true })
+      .where(eq(userTable.id, adminUserId));
+
     const ownerPromotes = await reqJson(app, `/api/admin/users/${adminUserId}/role`, {
       method: "PATCH",
       cookie: ownerCookie,
@@ -275,13 +294,6 @@ describe("ardia unified server (bun + elysia + postgres + better auth + marketpl
     });
     expect(ownerPromotes.status).toBe(200);
     expect(ownerPromotes.json.role).toBe("admin");
-
-    const unverifiedAdmin = await reqJson(app, "/api/admin/users", { cookie: adminCookie });
-    expect(unverifiedAdmin.status).toBe(403);
-    await dbHandle.db
-      .update(userTable)
-      .set({ emailVerified: true })
-      .where(eq(userTable.id, adminUserId));
 
     const adminChecksUsers = await reqJson(app, "/api/admin/users", { cookie: adminCookie });
     expect(adminChecksUsers.status).toBe(200);
@@ -696,5 +708,33 @@ describe("ardia unified server (bun + elysia + postgres + better auth + marketpl
       body: { name: "Squatter", email: "anon-cccccccc-dddd-4eee-8fff-000000000000@anon.ardia.dev", password: "SquatPassword123!" },
     });
     expect(squatter.status).toBe(400);
+
+    const unverifiedSignUp = await reqJson(app, "/api/auth/sign-up/email", {
+      body: { name: "Unverified", email: "unverified-mod@ardia.test", password: "UnverifiedPassword123!" },
+    });
+    expect(unverifiedSignUp.status).toBe(200);
+    const unverifiedId = (unverifiedSignUp.json.user as { id: string }).id;
+    const promoteUnverified = await reqJson(app, `/api/admin/users/${unverifiedId}/role`, {
+      method: "PATCH",
+      cookie: ownerCookie,
+      body: { role: "admin" },
+    });
+    expect(promoteUnverified.status).toBe(400);
+
+    const unverifiedAdmin: AuthUser = {
+      id: unverifiedId,
+      email: "unverified-mod@ardia.test",
+      name: "Unverified",
+      role: "owner",
+      emailVerified: false,
+      isAnonymous: false,
+      banned: false,
+      analyticsOptIn: true,
+      legacyInstallId: null,
+    };
+    expect(canReviewCommunityPlugin(unverifiedAdmin)).toBe(false);
+    expect(canManageOfficialPlugin(unverifiedAdmin)).toBe(false);
+    expect(canKillPlugin(unverifiedAdmin)).toBe(false);
+    expect(canManageRoles(unverifiedAdmin)).toBe(false);
   });
 });
