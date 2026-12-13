@@ -131,3 +131,30 @@ fn partial_or_split_layers_require_replay_even_when_primitives_match() {
     }
     assert!(whole_scene_layer(&empty, &[layer(vec![0..0]), layer(vec![0..0])]).is_none());
 }
+
+#[test]
+fn the_client_clip_leaves_only_the_requested_corners_at_the_clear_color() {
+    let mut renderer = WgpuHeadlessRenderer::new().expect("the corner test needs WGPU");
+    let mut scene = Scene::default();
+    let bounds = Bounds::new(
+        Default::default(),
+        size(ScaledPixels(32.), ScaledPixels(32.)),
+    );
+    scene.insert_primitive(Quad {
+        bounds,
+        content_mask: ContentMask { bounds },
+        background: gpui::red().into(),
+        ..Default::default()
+    });
+    scene.finish();
+    scene.client_corner_radii.top_left = ScaledPixels(12.);
+    scene.client_corner_radii.bottom_right = ScaledPixels(12.);
+    let extent = size(gpui::DevicePixels(32), gpui::DevicePixels(32));
+    let image = renderer.render_scene_to_image(&scene, extent).unwrap();
+    for (x, y) in [(0, 0), (31, 31)] {
+        assert_eq!(image.get_pixel(x, y).0, [0, 0, 0, 255]);
+    }
+    for (x, y) in [(31, 0), (0, 31), (16, 16)] {
+        assert_eq!(image.get_pixel(x, y).0, [255, 0, 0, 255]);
+    }
+}

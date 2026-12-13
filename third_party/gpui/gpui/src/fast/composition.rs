@@ -412,6 +412,7 @@ impl<'a> ComposedScene<'a> {
             scene.replay_balanced(range.clone(), self.scene)?;
         }
         scene.finish();
+        scene.client_corner_radii = self.scene.client_corner_radii;
         if let Some(elapsed) = self.scene.last_animation_elapsed {
             scene.advance_animations(elapsed);
         }
