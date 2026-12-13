@@ -92,29 +92,31 @@ export async function listLinkedInstallIds(db: AppDatabase, userId: string): Pro
   return rows.map((r) => r.installId);
 }
 
-export async function transferAnonOwnership(
-  db: AppDatabase,
+type QueryExecutor = Pick<AppDatabase, "select" | "insert" | "update" | "delete">;
+
+async function transferAnonOwnershipInTx(
+  tx: QueryExecutor,
   fromAnonUserId: string,
   toUserId: string,
 ): Promise<{ transferredInstalls: number }> {
   if (fromAnonUserId === toUserId) return { transferredInstalls: 0 };
   const [fromRows, toRows, linked] = await Promise.all([
-    db.select().from(userTable).where(eq(userTable.id, fromAnonUserId)).limit(1),
-    db.select().from(userTable).where(eq(userTable.id, toUserId)).limit(1),
-    db.select().from(anonInstallLinks).where(eq(anonInstallLinks.userId, fromAnonUserId)),
+    tx.select().from(userTable).where(eq(userTable.id, fromAnonUserId)).limit(1),
+    tx.select().from(userTable).where(eq(userTable.id, toUserId)).limit(1),
+    tx.select().from(anonInstallLinks).where(eq(anonInstallLinks.userId, fromAnonUserId)),
   ]);
   const fromUser = fromRows[0];
   const toUser = toRows[0];
 
-  await db
+  await tx
     .update(anonInstallLinks)
     .set({ userId: toUserId })
     .where(eq(anonInstallLinks.userId, fromAnonUserId));
-  await db
+  await tx
     .update(plugins)
     .set({ ownerUserId: toUserId })
     .where(eq(plugins.ownerUserId, fromAnonUserId));
-  await db
+  await tx
     .update(auditLog)
     .set({ actorUserId: toUserId })
     .where(eq(auditLog.actorUserId, fromAnonUserId));
@@ -124,7 +126,7 @@ export async function transferAnonOwnership(
       updatedAt: new Date(),
     };
     if (!toUser.legacyInstallId && fromUser.legacyInstallId) {
-      await db
+      await tx
         .update(userTable)
         .set({ legacyInstallId: null })
         .where(eq(userTable.id, fromAnonUserId));
@@ -134,10 +136,19 @@ export async function transferAnonOwnership(
     if (fromUser.analyticsOptIn === false) {
       patch.analyticsOptIn = false;
     }
-    await db.update(userTable).set(patch).where(eq(userTable.id, toUserId));
+    await tx.update(userTable).set(patch).where(eq(userTable.id, toUserId));
   }
 
   return { transferredInstalls: linked.length };
+}
+
+export async function transferAnonOwnership(
+  db: AppDatabase,
+  fromAnonUserId: string,
+  toUserId: string,
+): Promise<{ transferredInstalls: number }> {
+  if (fromAnonUserId === toUserId) return { transferredInstalls: 0 };
+  return db.transaction((tx) => transferAnonOwnershipInTx(tx, fromAnonUserId, toUserId));
 }
 
 export type LegacyInstallBackfillItem = {
@@ -337,21 +348,23 @@ export async function linkOrClaimLegacyInstallForUser(
     !actor.isAnonymous &&
     provenAnonUserId === previousOwner.id
   ) {
-    await transferAnonOwnership(db, previousOwner.id, actor.id);
-    if (typeof analyticsOptIn === "boolean") {
-      await db
-        .update(userTable)
-        .set({ analyticsOptIn, updatedAt: new Date() })
-        .where(eq(userTable.id, actor.id));
-    }
-    await db.delete(userTable).where(eq(userTable.id, previousOwner.id));
-    await db.insert(auditLog).values({
-      id: randomUUID(),
-      actorUserId: actor.id,
-      action: "auth.anon.claim",
-      targetType: "anon_install",
-      targetId: installId,
-      detail: { mergedFromAnonUserId: previousOwner.id, platform },
+    await db.transaction(async (tx) => {
+      await transferAnonOwnershipInTx(tx, previousOwner.id, actor.id);
+      if (typeof analyticsOptIn === "boolean") {
+        await tx
+          .update(userTable)
+          .set({ analyticsOptIn, updatedAt: new Date() })
+          .where(eq(userTable.id, actor.id));
+      }
+      await tx.delete(userTable).where(eq(userTable.id, previousOwner.id));
+      await tx.insert(auditLog).values({
+        id: randomUUID(),
+        actorUserId: actor.id,
+        action: "auth.anon.claim",
+        targetType: "anon_install",
+        targetId: installId,
+        detail: { mergedFromAnonUserId: previousOwner.id, platform },
+      });
     });
     const linkedInstallIds = await listLinkedInstallIds(db, actor.id);
     return {

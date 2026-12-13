@@ -20,13 +20,15 @@ export type DatabaseHandle = {
   close(): Promise<void>;
 };
 
+const STATEMENT_TIMEOUT_MS = 15_000;
+
 export function createPostgresDatabase(connectionString: string, max = 10): DatabaseHandle {
   const pool = new pg.Pool({
     connectionString,
     max,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
-    statement_timeout: 15_000,
+    statement_timeout: STATEMENT_TIMEOUT_MS,
     application_name: "ardia-server",
   });
   pool.on("error", () => {});
@@ -53,7 +55,14 @@ export function createPostgresDatabase(connectionString: string, max = 10): Data
           },
         });
       } finally {
-        client.release();
+        let broken = false;
+        try {
+          await client.query(`SET statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
+        } catch {
+          broken = true;
+        } finally {
+          client.release(broken);
+        }
       }
     },
   };

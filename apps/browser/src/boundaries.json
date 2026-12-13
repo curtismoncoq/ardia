@@ -3801,11 +3801,12 @@
       "checks": [
         "apps/server/src/auth/anon-migration.ts#export async function transferAnonOwnership(",
         "apps/server/src/auth/anon-migration.ts#export async function linkOrClaimLegacyInstallForUser(",
-        "apps/server/src/auth/anon-migration.ts#export async function consumePendingBackfillClaim(",
+        "apps/server/src/auth/anon-migration.ts#export async function commitPendingBackfillClaim(",
         "apps/server/src/auth/anon-migration.ts#export async function backfillLegacyInstalls(",
         "apps/server/src/routes/auth.ts#function resolveAnonTokenUserId(",
         "apps/server/test/server.test.ts#migrates legacy anon installId users to Better Auth with analytics opt-in by default and anti-hijack guards",
         "apps/server/test/platform.test.ts#unauthenticated anon migration is rate limited per client address",
+        "apps/server/test/platform.test.ts#failed backfilled install claim stays retryable until session creation succeeds",
         "apps/server/test/platform.test.ts#oauth account linking revokes a pre-registered password"
       ],
       "detected": false
