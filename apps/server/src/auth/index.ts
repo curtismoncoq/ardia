@@ -31,7 +31,10 @@ async function revokePasswordAndPriorSessions(db: AppDatabase, userId: string, l
   await db.delete(sessionTable).where(and(eq(sessionTable.userId, userId), lt(sessionTable.createdAt, linkedAt)));
 }
 
-function isVerifiedOwnerEmail(raw: Record<string, unknown>, config: ServerConfig): boolean {
+function isVerifiedOwnerEmail(
+  raw: { email?: unknown; emailVerified?: unknown; isAnonymous?: unknown },
+  config: ServerConfig,
+): boolean {
   if (raw.isAnonymous === true || raw.emailVerified !== true) return false;
   const email = typeof raw.email === "string" ? raw.email.trim().toLowerCase() : "";
   return Boolean(email) && config.ownerEmails.includes(email);
@@ -42,7 +45,7 @@ async function promoteVerifiedOwner(db: AppDatabase, config: ServerConfig, userI
   const rows = await db.select().from(userTable).where(eq(userTable.id, userId)).limit(1);
   const row = rows[0];
   if (!row || row.role === "owner" || row.banned) return;
-  if (!isVerifiedOwnerEmail(row as unknown as Record<string, unknown>, config)) return;
+  if (!isVerifiedOwnerEmail(row, config)) return;
   await db
     .update(userTable)
     .set({ role: "owner", updatedAt: new Date() })
