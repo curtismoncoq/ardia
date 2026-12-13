@@ -371,14 +371,55 @@ export async function linkOrClaimLegacyInstallForUser(
   };
 }
 
-export async function consumePendingBackfillClaim(
+export class BackfillAlreadyClaimedError extends Error {
+  constructor() {
+    super("install_already_migrated");
+  }
+}
+
+export async function commitPendingBackfillClaim(
   db: AppDatabase,
-  installId: string,
-): Promise<string | null> {
-  const rows = await db
-    .update(anonInstallLinks)
-    .set({ pendingClaim: false })
-    .where(and(eq(anonInstallLinks.installId, installId), eq(anonInstallLinks.pendingClaim, true)))
-    .returning();
-  return rows[0]?.userId ?? null;
+  opts: {
+    installId: string;
+    userId: string;
+    platform: string;
+    analyticsOptIn?: boolean;
+  },
+): Promise<boolean> {
+  try {
+    await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(anonInstallLinks)
+        .set({ pendingClaim: false })
+        .where(
+          and(
+            eq(anonInstallLinks.installId, opts.installId),
+            eq(anonInstallLinks.userId, opts.userId),
+            eq(anonInstallLinks.pendingClaim, true),
+          ),
+        )
+        .returning();
+      if (rows.length === 0) {
+        throw new BackfillAlreadyClaimedError();
+      }
+      const now = new Date();
+      const patch: Partial<typeof userTable.$inferInsert> = { updatedAt: now };
+      if (typeof opts.analyticsOptIn === "boolean") {
+        patch.analyticsOptIn = opts.analyticsOptIn;
+      }
+      await tx.update(userTable).set(patch).where(eq(userTable.id, opts.userId));
+      await tx.insert(auditLog).values({
+        id: randomUUID(),
+        actorUserId: opts.userId,
+        action: "auth.anon.claim-backfill",
+        targetType: "anon_install",
+        targetId: opts.installId,
+        detail: { platform: opts.platform },
+      });
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof BackfillAlreadyClaimedError) return false;
+    throw error;
+  }
 }

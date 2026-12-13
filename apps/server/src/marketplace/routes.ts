@@ -152,25 +152,67 @@ const revokeSchema = z.object({
   reason: z.string().trim().min(3).max(500),
 });
 
+export const MAX_WEBHOOK_CONCURRENCY = 2;
+export const MAX_WEBHOOK_QUEUE = 32;
+
 export type WebhookIngestOutcome = {
   ingested: string[];
   skipped: { slug: string; reason: string }[];
 };
 
-export type WebhookTaskRunner = (work: () => Promise<WebhookIngestOutcome>) => Promise<WebhookIngestOutcome> | null;
+export type WebhookTaskResult = Promise<WebhookIngestOutcome> | "accepted" | "busy";
+
+export type WebhookTaskRunner = (work: () => Promise<WebhookIngestOutcome>) => WebhookTaskResult;
 
 export const runWebhookInline: WebhookTaskRunner = (work) => work();
 
-export function backgroundWebhookRunner(track?: (task: Promise<void>) => void): WebhookTaskRunner {
+export function backgroundWebhookRunner(
+  track?: (task: Promise<void>) => void,
+  opts?: { concurrency?: number; maxQueue?: number },
+): WebhookTaskRunner {
+  const concurrency = Math.max(1, opts?.concurrency ?? MAX_WEBHOOK_CONCURRENCY);
+  const maxQueue = Math.max(0, opts?.maxQueue ?? MAX_WEBHOOK_QUEUE);
+  let active = 0;
+  const queued: (() => void)[] = [];
+
+  const pump = () => {
+    while (active < concurrency && queued.length > 0) {
+      const next = queued.shift()!;
+      active += 1;
+      next();
+    }
+  };
+
   return (work) => {
-    const task = work().then(
-      () => {},
-      (error) => {
-        console.error(`[marketplace] webhook ingestion failed: ${error instanceof Error ? error.message : String(error)}`);
-      },
-    );
-    track?.(task);
-    return null;
+    if (active >= concurrency && queued.length >= maxQueue) {
+      return "busy";
+    }
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const run = () => {
+      work()
+        .then(
+          () => {},
+          (error) => {
+            console.error(`[marketplace] webhook ingestion failed: ${error instanceof Error ? error.message : String(error)}`);
+          },
+        )
+        .finally(() => {
+          active -= 1;
+          resolveDone();
+          pump();
+        });
+    };
+    track?.(done);
+    if (active < concurrency) {
+      active += 1;
+      run();
+    } else {
+      queued.push(run);
+    }
+    return "accepted";
   };
 }
 
@@ -478,6 +520,13 @@ export function createMarketplaceRoutes(deps: MarketplaceRouteDeps) {
         .where(and(eq(pluginReleases.pluginSlug, plugin.slug), eq(pluginReleases.version, version)))
         .limit(1);
       if (existing.length > 0) continue;
+      if (plugin.tier === "community") {
+        const ownerKey = plugin.ownerUserId ?? `repo:${payload.repository!.full_name!.toLowerCase()}`;
+        if (!allowSubmission(ownerKey)) {
+          skipped.push({ slug: plugin.slug, reason: "Too many submissions for this account; try again later" });
+          continue;
+        }
+      }
       try {
         if (plugin.tier === "official" && !isOfficialVersion(version)) {
           throw new Error("official versions must be MAJOR.MINOR.PATCH with an optional -tag.N suffix");
@@ -1040,7 +1089,11 @@ export function createMarketplaceRoutes(deps: MarketplaceRouteDeps) {
         return { ok: true, ignored: true };
       }
       const pending = runWebhookTask(() => ingestWebhookRelease(payload));
-      if (pending === null) {
+      if (pending === "busy") {
+        set.status = 429;
+        return { error: "Webhook ingestion queue is full; try again later" };
+      }
+      if (pending === "accepted") {
         set.status = 202;
         return { ok: true, accepted: true };
       }

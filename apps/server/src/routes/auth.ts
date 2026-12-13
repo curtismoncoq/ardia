@@ -4,7 +4,7 @@ import { Elysia } from "elysia";
 import { z } from "zod";
 import {
   backfillLegacyInstalls,
-  consumePendingBackfillClaim,
+  commitPendingBackfillClaim,
   legacyDisplayNameForInstall,
   linkOrClaimLegacyInstallForUser,
   listLinkedInstallIds,
@@ -147,28 +147,39 @@ export function createAuthRoutes(deps: { db: AppDatabase; auth: AppAuth; config:
         .where(eq(anonInstallLinks.installId, installId))
         .limit(1);
       if (existing[0]) {
-        const backfilledUserId = await consumePendingBackfillClaim(db, installId);
-        if (backfilledUserId) {
+        if (existing[0].pendingClaim) {
+          const backfilledUserId = existing[0].userId;
           const context = await auth.$context;
-          const session = await context.internalAdapter.createSession(backfilledUserId);
+          let session: { token: string } | null = null;
+          try {
+            session = await context.internalAdapter.createSession(backfilledUserId);
+          } catch {
+            session = null;
+          }
           if (!session) {
             set.status = 500;
             return { error: "Failed to create session for backfilled install" };
           }
-          const now = new Date();
-          const patch: Partial<typeof userTable.$inferInsert> = { updatedAt: now };
-          if (typeof parsed.data.analyticsOptIn === "boolean") {
-            patch.analyticsOptIn = parsed.data.analyticsOptIn;
+          let claimed = false;
+          try {
+            claimed = await commitPendingBackfillClaim(db, {
+              installId,
+              userId: backfilledUserId,
+              platform: parsed.data.platform,
+              analyticsOptIn: parsed.data.analyticsOptIn,
+            });
+          } catch (error) {
+            await context.internalAdapter.deleteSession(session.token).catch(() => {});
+            throw error;
           }
-          await db.update(userTable).set(patch).where(eq(userTable.id, backfilledUserId));
-          await db.insert(auditLog).values({
-            id: randomUUID(),
-            actorUserId: backfilledUserId,
-            action: "auth.anon.claim-backfill",
-            targetType: "anon_install",
-            targetId: installId,
-            detail: { platform: parsed.data.platform },
-          });
+          if (!claimed) {
+            await context.internalAdapter.deleteSession(session.token).catch(() => {});
+            set.status = 409;
+            return {
+              error: "install_already_migrated",
+              message: "This installId has already been migrated. Present your session or sign in.",
+            };
+          }
           const claimedUser = await lookupAuthUserById(db, backfilledUserId);
           return new Response(
             JSON.stringify({

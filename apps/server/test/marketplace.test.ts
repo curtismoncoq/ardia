@@ -1346,6 +1346,81 @@ describe("marketplace hardening", () => {
     expect(row[0]!.status).toBe("pending_review");
   });
 
+  test("community webhooks enforce owner submission limits and bounded background queues", async () => {
+    const auth = createAuth(dbHandle.db, config);
+    const firstUrl = "https://downloads.acme.example/owned-extra-3.0.0-macos-arm64.tar.gz";
+    const secondUrl = "https://downloads.acme.example/owned-extra-3.0.1-macos-arm64.tar.gz";
+    downloads.set(firstUrl, tarballFor("owned-extra", "3.0.0"));
+    downloads.set(secondUrl, tarballFor("owned-extra", "3.0.1"));
+    let secondFetched = false;
+    const countingFetcher = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (String(input) === secondUrl) secondFetched = true;
+      return fetcher(input, init);
+    }) as typeof fetch;
+    const limited = new Elysia().use(
+      createMarketplaceRoutes({
+        db: dbHandle.db,
+        auth,
+        config,
+        fetcher: countingFetcher,
+        resolveHost: testResolver,
+        submissionLimit: { max: 1, windowMs: 60_000 },
+      }),
+    );
+    const first = await webhook(
+      {
+        action: "published",
+        repository: { full_name: "acme/owned-repo" },
+        release: {
+          tag_name: "owned-extra-v3.0.0",
+          assets: [{ name: "owned-extra-3.0.0-macos-arm64.tar.gz", browser_download_url: firstUrl }],
+        },
+      },
+      limited,
+    );
+    expect(first.status).toBe(200);
+    const firstBody = (await first.json()) as { ingested: string[] };
+    expect(firstBody.ingested).toEqual(["owned-extra@3.0.0"]);
+
+    const blocked = await webhook(
+      {
+        action: "published",
+        repository: { full_name: "acme/owned-repo" },
+        release: {
+          tag_name: "owned-extra-v3.0.1",
+          assets: [{ name: "owned-extra-3.0.1-macos-arm64.tar.gz", browser_download_url: secondUrl }],
+        },
+      },
+      limited,
+    );
+    expect(blocked.status).toBe(200);
+    const blockedBody = (await blocked.json()) as { ingested: string[]; skipped: { reason: string }[] };
+    expect(blockedBody.ingested).toEqual([]);
+    expect(blockedBody.skipped[0]!.reason).toContain("Too many submissions");
+    expect(secondFetched).toBe(false);
+
+    const gates: (() => void)[] = [];
+    const tasks: Promise<void>[] = [];
+    let running = 0;
+    let peak = 0;
+    const runner = backgroundWebhookRunner((task) => tasks.push(task), { concurrency: 1, maxQueue: 1 });
+    const makeWork = () => async () => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise<void>((resolve) => gates.push(resolve));
+      running -= 1;
+      return { ingested: [], skipped: [] };
+    };
+    expect(runner(makeWork())).toBe("accepted");
+    expect(runner(makeWork())).toBe("accepted");
+    expect(runner(makeWork())).toBe("busy");
+    gates.shift()!();
+    await tasks[0];
+    gates.shift()!();
+    await tasks[1];
+    expect(peak).toBe(1);
+  });
+
   test("concurrent revocations of one artifact upsert one row without a 500", async () => {
     await reqJson(app, "/api/plugins/v1/plugins", { cookie: memberCookie, body: { slug: "revoke-race", title: "Race" } });
     const rel = await submitDirect("revoke-race", "1.0.0", memberCookie);

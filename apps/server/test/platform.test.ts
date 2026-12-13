@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServerApp } from "../src/app.ts";
 import { anonymousIdentity } from "../../../packages/core/src/anonymousIdentity.ts";
-import { legacyDisplayNameForInstall } from "../src/auth/anon-migration.ts";
+import { backfillLegacyInstalls, legacyDisplayNameForInstall } from "../src/auth/anon-migration.ts";
 import { createAuth, shouldRevokeOnOAuthLink } from "../src/auth/index.ts";
 import { loadConfig } from "../src/config.ts";
 import { createPgliteDatabase, type DatabaseHandle } from "../src/db/client.ts";
@@ -78,13 +78,15 @@ describe("production config guards", () => {
 
 describe("platform routing, cors, and anon migration limits", () => {
   let dbHandle: DatabaseHandle;
+  let auth: ReturnType<typeof createAuth>;
   let app: ReturnType<typeof createServerApp>;
 
   beforeAll(async () => {
     dbHandle = await createPgliteDatabase();
     await runMigrations(dbHandle.sql);
     const config = loadConfig(baseEnv);
-    app = createServerApp({ db: dbHandle.db, auth: createAuth(dbHandle.db, config), config });
+    auth = createAuth(dbHandle.db, config);
+    app = createServerApp({ db: dbHandle.db, auth, config });
   });
 
   afterAll(async () => {
@@ -150,6 +152,63 @@ describe("platform routing, cors, and anon migration limits", () => {
       }),
     );
     expect(otherClient.status).toBe(201);
+  });
+
+  test("failed backfilled install claim stays retryable until session creation succeeds", async () => {
+    const adminSignUp = await app.handle(
+      new Request("http://localhost:3000/api/auth/sign-up/email", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Backfill Actor", email: "backfill-actor@example.test", password: "StrongPassword123!" }),
+      }),
+    );
+    expect(adminSignUp.status).toBe(200);
+    const actorUserId = ((await adminSignUp.json()) as { user: { id: string } }).user.id;
+    const installId = "22222222-3333-4444-8555-666666666666";
+    const result = await backfillLegacyInstalls(dbHandle.db, actorUserId, [
+      { installId, platform: "desktop", analyticsOptIn: false },
+    ]);
+    expect(result.migrated).toBe(1);
+
+    const context = await auth.$context;
+    const realCreateSession = context.internalAdapter.createSession.bind(context.internalAdapter);
+    context.internalAdapter.createSession = (async () => {
+      throw new Error("transient session store failure");
+    }) as typeof context.internalAdapter.createSession;
+    try {
+      const failed = await app.handle(
+        new Request("http://localhost:3000/api/auth/migrate-anon", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-real-ip": "198.51.100.9" },
+          body: JSON.stringify({ installId, platform: "desktop" }),
+        }),
+      );
+      expect(failed.status).toBe(500);
+    } finally {
+      context.internalAdapter.createSession = realCreateSession;
+    }
+
+    const retried = await app.handle(
+      new Request("http://localhost:3000/api/auth/migrate-anon", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-real-ip": "198.51.100.9" },
+        body: JSON.stringify({ installId, platform: "desktop" }),
+      }),
+    );
+    expect(retried.status).toBe(201);
+    const body = (await retried.json()) as { migrated: boolean; token: string | null; analyticsOptIn: boolean };
+    expect(body.migrated).toBe(true);
+    expect(typeof body.token).toBe("string");
+    expect(body.analyticsOptIn).toBe(false);
+
+    const secondClaim = await app.handle(
+      new Request("http://localhost:3000/api/auth/migrate-anon", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-real-ip": "198.51.100.9" },
+        body: JSON.stringify({ installId, platform: "desktop" }),
+      }),
+    );
+    expect(secondClaim.status).toBe(409);
   });
 });
 
