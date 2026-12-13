@@ -83,6 +83,40 @@ pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
     root.child(div().absolute().inset_0().children(edges))
 }
 
+pub(super) fn slide_page(
+    window: &Window,
+    layout: &super::layout::ChromeLayout,
+    viewport: super::layout::Rect,
+    page: AnyElement,
+) -> AnyElement {
+    let Some(sidebar) = layout.sidebar else {
+        return page;
+    };
+    let Some(area) = window.native_view_area() else {
+        return page;
+    };
+    let (offset, edge, clearance) = if layout.trailing {
+        (
+            sidebar.right() - layout.width,
+            layout.width - viewport.right(),
+            window.viewport_size().width - area.right(),
+        )
+    } else {
+        (-sidebar.x, viewport.x, area.left())
+    };
+    let hidden = (offset / sidebar.w).clamp(0.0, 1.0);
+    let inset = (clearance - crate::scale::px(layout.frame.inset)) * hidden;
+    if inset <= px(0.) || edge > layout.frame.card_left_at(1.0 - hidden, sidebar.w) + 0.01 {
+        return page;
+    }
+    div()
+        .size_full()
+        .when(layout.trailing, |this| this.pr(inset))
+        .when(!layout.trailing, |this| this.pl(inset))
+        .child(page)
+        .into_any_element()
+}
+
 fn edge_grip(edge: ResizeEdge, tiling: Tiling) -> AnyElement {
     let end = |tiled: bool| px(if tiled { 0.0 } else { CORNER });
     let (selector, cursor) = match edge {

@@ -5128,11 +5128,19 @@ impl BrowserWindowView {
             });
             let web =
                 |page_view: Option<NativeView>, devtools: Option<NativeView>, dt_layout, slots| {
-                    let clipped = page_view.is_some() && viewport.w > rect.w;
+                    let native = page_view.is_some();
                     let element =
                         web_slot(chrome, tab, page_view, devtools, dt_layout, corners, slots);
-                    if !clipped {
+                    if !native {
                         return element;
+                    }
+                    if viewport.w <= rect.w {
+                        return super::client_frame::slide_page(
+                            window,
+                            chrome.layout,
+                            viewport,
+                            element,
+                        );
                     }
                     let width =
                         window.pixel_snap(px(viewport.right())) - window.pixel_snap(px(viewport.x));

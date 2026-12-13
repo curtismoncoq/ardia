@@ -415,7 +415,8 @@ impl Element for NativeViewElement {
 }
 
 impl Window {
-    fn native_view_area(&self) -> Option<Bounds<Pixels>> {
+    #[allow(missing_docs)]
+    pub fn native_view_area(&self) -> Option<Bounds<Pixels>> {
         if self.client_corner_radii == Corners::default()
             || self.platform_window.shapes_native_window()
         {
