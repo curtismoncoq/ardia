@@ -231,43 +231,50 @@ export function createAuthRoutes(deps: { db: AppDatabase; auth: AppAuth; config:
       const analyticsOptIn = parsed.data.analyticsOptIn ?? true;
 
       try {
-        await db.insert(anonInstallLinks).values({
-          installId,
-          userId: createdUserId,
-          platform: parsed.data.platform,
-          legacyDisplayName: displayName,
-          migratedFromLegacy: true,
-          linkedAt: now,
+        await db.transaction(async (tx) => {
+          await tx.insert(anonInstallLinks).values({
+            installId,
+            userId: createdUserId,
+            platform: parsed.data.platform,
+            legacyDisplayName: displayName,
+            migratedFromLegacy: true,
+            linkedAt: now,
+          });
+          await tx
+            .update(userTable)
+            .set({
+              name: displayName,
+              analyticsOptIn,
+              legacyInstallId: installId,
+              migratedFromLegacyAt: now,
+              updatedAt: now,
+            })
+            .where(eq(userTable.id, createdUserId));
+          await tx.insert(auditLog).values({
+            id: randomUUID(),
+            actorUserId: createdUserId,
+            action: "auth.anon.migrate",
+            targetType: "anon_install",
+            targetId: installId,
+            detail: {
+              platform: parsed.data.platform,
+              legacyDisplayName: displayName,
+              analyticsOptIn,
+            },
+          });
         });
-      } catch {
-        await db.delete(userTable).where(eq(userTable.id, createdUserId));
-        set.status = 409;
-        return { error: "install_already_migrated" };
+      } catch (error) {
+        await db.delete(userTable).where(eq(userTable.id, createdUserId)).catch(() => {});
+        const code =
+          (error as { code?: string; cause?: { code?: string } } | null)?.code ??
+          (error as { cause?: { code?: string } } | null)?.cause?.code;
+        if (code === "23505") {
+          set.status = 409;
+          return { error: "install_already_migrated" };
+        }
+        set.status = 500;
+        return { error: "Failed to finalize anonymous migration" };
       }
-
-      await db
-        .update(userTable)
-        .set({
-          name: displayName,
-          analyticsOptIn,
-          legacyInstallId: installId,
-          migratedFromLegacyAt: now,
-          updatedAt: now,
-        })
-        .where(eq(userTable.id, createdUserId));
-
-      await db.insert(auditLog).values({
-        id: randomUUID(),
-        actorUserId: createdUserId,
-        action: "auth.anon.migrate",
-        targetType: "anon_install",
-        targetId: installId,
-        detail: {
-          platform: parsed.data.platform,
-          legacyDisplayName: displayName,
-          analyticsOptIn,
-        },
-      });
 
       const migratedUser = await lookupAuthUserById(db, createdUserId);
       const responseHeaders = new Headers({ "content-type": "application/json; charset=utf-8" });

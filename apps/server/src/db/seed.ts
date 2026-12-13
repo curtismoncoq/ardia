@@ -10,6 +10,7 @@ import {
   type TelemetryDisclosureJson,
 } from "./schema.ts";
 import {
+  acquireCatalogLock,
   CATALOG_LOCK_NAMESPACE,
   hasCatalogSnapshot,
   rebuildCatalogSnapshotInTransaction,
@@ -66,6 +67,7 @@ export async function seedOfficialMarketplace(
   const { plugins: pinned, comingSoon } = source.catalog;
   return db.transaction(async (tx: DbTransaction) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${CATALOG_LOCK_NAMESPACE}, ${SEED_LOCK_KEY})`);
+    await acquireCatalogLock(tx, "official");
     let inserted = 0;
 
     for (const plugin of pinned) {
