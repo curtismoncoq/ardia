@@ -144,6 +144,12 @@ impl EdgeConstraints {
         }
     }
 
+    fn update(current: &mut Option<Self>, atom: Option<u32>) -> bool {
+        let previous = current.as_ref().map(Self::to_tiling);
+        *current = atom.map(Self::from_atom);
+        previous != current.as_ref().map(Self::to_tiling)
+    }
+
     fn to_tiling(&self) -> Tiling {
         Tiling {
             top: self.top_tiled,
@@ -1145,14 +1151,10 @@ impl X11WindowStatePtr {
             ),
         )?;
 
-        if reply.value_len != 0 {
-            if let Ok(bytes) = reply.value[0..4].try_into() {
-                let atom = u32::from_ne_bytes(bytes);
-                let edge_constraints = EdgeConstraints::from_atom(atom);
-                state.edge_constraints.replace(edge_constraints);
-            } else {
-                log::error!("Failed to parse GTK_EDGE_CONSTRAINTS");
-            }
+        let atom = reply.value32().and_then(|mut values| values.next());
+        if EdgeConstraints::update(&mut state.edge_constraints, atom) {
+            drop(state);
+            self.notify_resize();
         }
 
         Ok(())
@@ -2342,6 +2344,20 @@ impl accesskit::DeactivationHandler for TrivialDeactivationHandler {
 #[cfg(test)]
 mod zoom_tests {
     use super::*;
+
+    #[test]
+    fn tiled_edges_refresh_without_a_resize_and_clear_on_property_removal() {
+        let mut edges = None;
+        assert!(EdgeConstraints::update(&mut edges, Some(1 << 6)));
+        assert!(edges.as_ref().unwrap().to_tiling().left);
+        assert!(!EdgeConstraints::update(&mut edges, Some(1 << 6)));
+        assert!(!EdgeConstraints::update(&mut edges, Some((1 << 6) | 2)));
+        assert!(EdgeConstraints::update(&mut edges, Some(1 << 2)));
+        assert!(edges.as_ref().unwrap().to_tiling().right);
+        assert!(EdgeConstraints::update(&mut edges, None));
+        assert!(edges.is_none());
+        assert!(!EdgeConstraints::update(&mut edges, None));
+    }
 
     #[test]
     fn zoom_toggles_when_both_axes_agree_and_fills_a_half_maximized_window() {
