@@ -39,8 +39,10 @@ fn open_edges(window: &Window) -> Option<Tiling> {
     }
 }
 
-pub fn resize_edges(window: &Window) -> Option<AnyElement> {
-    let tiling = open_edges(window)?;
+pub fn decorate<T: Styled + ParentElement>(root: T, window: &Window) -> T {
+    let Some(tiling) = open_edges(window) else {
+        return root;
+    };
     let side = |edge: ResizeEdge| match edge {
         ResizeEdge::Top => tiling.top,
         ResizeEdge::Bottom => tiling.bottom,
@@ -64,13 +66,19 @@ pub fn resize_edges(window: &Window) -> Option<AnyElement> {
     .into_iter()
     .filter(|edge| !side(*edge))
     .map(|edge| edge_grip(edge, tiling));
-    Some(
-        div()
-            .absolute()
-            .inset_0()
-            .children(edges)
-            .into_any_element(),
-    )
+    let radius = |edge| {
+        px(if side(edge) {
+            0.
+        } else {
+            super::layout::WINDOW_CORNER_RADIUS
+        })
+    };
+    root.overflow_hidden()
+        .rounded_tl(radius(ResizeEdge::TopLeft))
+        .rounded_tr(radius(ResizeEdge::TopRight))
+        .rounded_bl(radius(ResizeEdge::BottomLeft))
+        .rounded_br(radius(ResizeEdge::BottomRight))
+        .child(div().absolute().inset_0().children(edges))
 }
 
 fn edge_grip(edge: ResizeEdge, tiling: Tiling) -> AnyElement {

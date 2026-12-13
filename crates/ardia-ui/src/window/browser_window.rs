@@ -6628,8 +6628,7 @@ impl BrowserWindowView {
         if crate::sidebar::hover_card::has_pending_leave(self.window_id.as_str()) {
             window.request_animation_frame();
         }
-        body.children(crate::window::client_frame::resize_edges(window))
-            .into_any_element()
+        crate::window::client_frame::decorate(body, window).into_any_element()
     }
 }
 

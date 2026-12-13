@@ -1223,6 +1223,24 @@ fn decorations_of(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> gpu
     })
 }
 
+fn outer_corners(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> [f32; 4] {
+    VisualTestContext::from_window(window, cx).update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let frame = Bounds::new(Default::default(), window.viewport_size()).scale(scale);
+        window
+            .rendered_scene()
+            .polychrome_sprites
+            .iter()
+            .find(|sprite| sprite.bounds == frame && sprite.corner_radii != Default::default())
+            .map_or([0.; 4], |sprite| {
+                let r = sprite.corner_radii;
+                [r.top_left, r.top_right, r.bottom_right, r.bottom_left].map(|r| r.0 / scale)
+            })
+    })
+}
+
 #[gpui::test]
 fn linux_windows_draw_their_own_frame_unless_the_window_buttons_are_hidden(
     cx: &mut TestAppContext,
@@ -1271,6 +1289,11 @@ fn linux_windows_draw_their_own_frame_unless_the_window_buttons_are_hidden(
         cx.run_until_parked();
         for (name, window) in windows {
             assert_eq!(decorations_of(window, cx), wanted, "{name}, {style}");
+            assert_eq!(
+                outer_corners(window, cx),
+                if wanted == own { [16.; 4] } else { [0.; 4] },
+                "{name}, {style}"
+            );
             let mut visual = VisualTestContext::from_window(window, cx);
             visual.run_until_parked();
             assert_eq!(
@@ -1284,4 +1307,30 @@ fn linux_windows_draw_their_own_frame_unless_the_window_buttons_are_hidden(
         browser.bounds(cx, "traffic-light-close").is_some(),
         "the lights are back once Ardia draws the frame again"
     );
+}
+
+#[gpui::test]
+fn linux_corners_follow_tiling_maximize_and_fullscreen(cx: &mut TestAppContext) {
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    let window = browser.handle.into();
+    for right in [true, false] {
+        cx.simulate_window_decorations_change(
+            window,
+            gpui::Decorations::Client {
+                tiling: gpui::Tiling {
+                    right,
+                    ..Default::default()
+                },
+            },
+        );
+        let edge = if right { 0. } else { 16. };
+        assert_eq!(outer_corners(window, cx), [16., edge, edge, 16.]);
+    }
+    for toggle in [gpui::Window::zoom_window, gpui::Window::toggle_fullscreen] {
+        for expected in [0., 16.] {
+            VisualTestContext::from_window(window, cx).update(|window, _| toggle(window));
+            assert_eq!(outer_corners(window, cx), [expected; 4]);
+        }
+    }
 }

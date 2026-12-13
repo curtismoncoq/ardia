@@ -63,6 +63,7 @@ fn shadows_around(
         let scale = window.scale_factor();
         window
             .rendered_scene()
+            .flatten_groups()
             .shadows
             .iter()
             .filter(|s| !s.inset.as_bool() && keep(s, scale))
