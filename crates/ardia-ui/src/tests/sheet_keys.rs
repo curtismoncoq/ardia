@@ -342,7 +342,11 @@ fn closing_a_profile_sheet_gives_the_keyboard_back_to_the_window(cx: &mut TestAp
 fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut TestAppContext) {
     let handle = open_settings(cx, &MockUiHost::fresh());
     let window = handle.into();
-    for key in ["enter", "escape"] {
+    for (tab, key, deleted) in [
+        (false, "enter", false),
+        (true, "escape", false),
+        (true, "enter", true),
+    ] {
         let mut answer = handle
             .update(cx, |_, window, cx| {
                 crate::prompt_confirmation(
@@ -353,11 +357,61 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
             })
             .expect("settings open");
         let cancel = ring(cx, window).expect("Cancel starts focused");
-        if key == "escape" {
+        if tab {
             cx.simulate_keystrokes(window, "tab");
             assert!(ring(cx, window).expect("Delete is focused").left() > cancel.left());
         }
         press(cx, window, key);
-        assert_eq!(answer.try_recv(), Ok(Some(false)));
+        assert_eq!(answer.try_recv(), Ok(Some(deleted)));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut TestAppContext) {
+    let handle = open_settings(cx, &MockUiHost::fresh());
+    let mut answer = handle
+        .update(cx, |_, window, cx| {
+            crate::prompt_confirmation(
+                window,
+                cx,
+                &crate::settings::delete_profile_question("Debug"),
+            )
+        })
+        .expect("settings open");
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let tabs = visual.debug_bounds("settings-pane:Tabs").expect("Tabs");
+    visual.simulate_click(tabs.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(answer.try_recv(), Ok(Some(false)));
+    assert_eq!(
+        handle
+            .read_with(cx, |view, _| view.pane())
+            .expect("settings open"),
+        crate::settings::rows::Pane::General
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let mut answer = browser
+        .handle
+        .update(cx, |_, window, cx| {
+            let question = crate::settings::delete_profile_question("Debug");
+            crate::host::confirmation_prompt(
+                question.destructive,
+                &question.message,
+                &question.confirm,
+                "Cancel",
+            )
+            .show(window, cx, &question.title)
+        })
+        .expect("browser open");
+    cx.run_until_parked();
+    assert!(browser.bounds(cx, "delete-profile-warning").is_some());
+    press(cx, browser.handle.into(), "escape");
+    assert_eq!(answer.try_recv(), Ok(Some(1)));
 }

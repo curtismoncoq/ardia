@@ -17,11 +17,13 @@ pub(crate) fn show(
     window: &mut Window,
     cx: &mut App,
     title: &str,
+    warning: &str,
     buttons: &[PromptButton; 2],
 ) -> futures::channel::oneshot::Receiver<usize> {
     let view = cx.new(|cx| DeleteProfile {
         focus: cx.focus_handle(),
         title: title.into(),
+        warning: warning.into(),
         cancel: buttons[CANCEL].label().clone(),
         delete: buttons[DELETE].label().clone(),
     });
@@ -31,6 +33,7 @@ pub(crate) fn show(
 struct DeleteProfile {
     focus: FocusHandle,
     title: SharedString,
+    warning: SharedString,
     cancel: SharedString,
     delete: SharedString,
 }
@@ -96,7 +99,7 @@ impl Render for DeleteProfile {
                     .whitespace_normal()
                     .text_size(px(type_size::body()))
                     .line_height(px(line_height::PROSE_BODY))
-                    .child(crate::i18n::t(super::DELETE_PROFILE_WARNING)),
+                    .child(crate::i18n::shared(self.warning.clone())),
             )
             .child(
                 div()
@@ -118,6 +121,7 @@ impl Render for DeleteProfile {
             );
         div()
             .id("delete-profile-prompt")
+            .occlude()
             .a11y(Role::AlertDialog, self.title.clone())
             .track_focus(&self.focus)
             .size_full()

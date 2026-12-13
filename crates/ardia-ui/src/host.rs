@@ -1502,11 +1502,18 @@ impl ConfirmationPrompt<'_> {
         title: &str,
     ) -> futures::channel::oneshot::Receiver<usize> {
         #[cfg(target_os = "linux")]
-        if self.level == gpui::PromptLevel::Critical
-            && self.detail == Some(crate::settings::DELETE_PROFILE_WARNING)
+        if let Some(warning) = self.detail
+            && self.level == gpui::PromptLevel::Critical
+            && warning == crate::settings::DELETE_PROFILE_WARNING
             && self.buttons[0].label().as_ref() == crate::settings::DELETE_PROFILE
         {
-            return crate::settings::delete_profile::show(window, cx, title, &self.buttons);
+            return crate::settings::delete_profile::show(
+                window,
+                cx,
+                title,
+                warning,
+                &self.buttons,
+            );
         }
         window.prompt(self.level, title, self.detail, &self.buttons, cx)
     }
