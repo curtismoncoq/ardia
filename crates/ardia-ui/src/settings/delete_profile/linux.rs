@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, PromptButton, PromptResponse,
-    Render, SharedString, Window, div, prelude::*,
+    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, PromptResponse, Render,
+    SharedString, Window, div, prelude::*,
 };
 
 use crate::look::ui_font;
@@ -13,22 +13,28 @@ use crate::scale::px;
 const DELETE: usize = 0;
 const CANCEL: usize = 1;
 
-pub(crate) fn show(
+pub(crate) fn try_show(
+    prompt: &crate::host::ConfirmationPrompt<'_>,
     window: &mut Window,
     cx: &mut App,
     title: &str,
-    warning: &str,
-    buttons: &[PromptButton; 2],
-) -> futures::channel::oneshot::Receiver<usize> {
+) -> Option<futures::channel::oneshot::Receiver<usize>> {
+    let warning = prompt.detail?;
+    if prompt.level != gpui::PromptLevel::Critical
+        || warning != super::DELETE_PROFILE_WARNING
+        || prompt.buttons[DELETE].label().as_ref() != super::DELETE_PROFILE
+    {
+        return None;
+    }
     let view = cx.new(|cx| DeleteProfile {
         focus: cx.focus_handle(),
         focus_cancel_on_open: true,
         title: title.into(),
         warning: warning.into(),
-        cancel: buttons[CANCEL].label().clone(),
-        delete: buttons[DELETE].label().clone(),
+        cancel: prompt.buttons[CANCEL].label().clone(),
+        delete: prompt.buttons[DELETE].label().clone(),
     });
-    window.prompt_with_view(view, cx)
+    Some(window.prompt_with_view(view, cx))
 }
 
 struct DeleteProfile {

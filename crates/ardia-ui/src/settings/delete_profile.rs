@@ -2,11 +2,11 @@
 mod linux;
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::show;
+pub(crate) use linux::try_show;
 
-pub(crate) const DELETE_PROFILE_WARNING: &str =
+const DELETE_PROFILE_WARNING: &str =
     "All data associated with this Profile will be removed. This action cannot be undone.";
-pub(crate) const DELETE_PROFILE: &str = "Delete Profile";
+const DELETE_PROFILE: &str = "Delete Profile";
 
 pub fn delete_profile_question(name: &str) -> crate::host::Confirmation {
     crate::host::Confirmation {
