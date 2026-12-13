@@ -478,8 +478,9 @@ mod tests {
         let stall = renderer.stall_gpu_queue().expect("a stalled queue");
         let result = super::render_snapshot(&mut renderer, &scene, 1., deadline_clock());
         drop(stall);
-        let recovered = render_scene_to_image(&mut renderer, &scene, 1.)
-            .expect("the released queue finishes the timed-out frame and the next snapshot");
+        let recovered = renderer
+            .render_scene_to_image(&scene, size(DevicePixels(16), DevicePixels(16)))
+            .expect("the released queue finishes the timed-out frame and the offscreen render");
         assert_eq!(recovered.get_pixel(8, 8).0, [255, 0, 0, 255]);
         let error = result
             .err()
