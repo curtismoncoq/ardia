@@ -1288,6 +1288,7 @@ impl LittleArdiaWindowView {
         let (width, height) = crate::scale::logical_size(window.viewport_size());
         let inset = state.settings.page_frame_inset(false, false);
         let (card, _) = little_ardia_layout(width, height, inset);
+        let native_bounds = crate::window::client_frame::native_bounds(window, card);
         let window_corner =
             crate::window::layout::window_corner_in(self.host.window_corner(window));
         let window_radius = window_corner.windowed;
@@ -1427,7 +1428,7 @@ impl LittleArdiaWindowView {
                 }
                 .native();
                 let scale = crate::scale::current();
-                let dt_size = [card.w * scale, card.h * scale];
+                let dt_size = [native_bounds.w * scale, native_bounds.h * scale];
                 let dt_layout = devtools
                     .as_ref()
                     .and_then(|_| self.host.devtools_layout(tab.id.clone(), dt_size));
@@ -1533,6 +1534,7 @@ impl LittleArdiaWindowView {
             },
         ));
         let page_slots = PageSlots::collect(&self.host, &self.window_id, window, cx);
+        let native = page.is_some();
         let content = match &active {
             Some(tab) => web_slot(
                 &chrome,
@@ -1547,6 +1549,11 @@ impl LittleArdiaWindowView {
                 page_slots.as_ref(),
             ),
             None => div().into_any_element(),
+        };
+        let content = if native {
+            crate::window::client_frame::fit_native(card, native_bounds, content)
+        } else {
+            content
         };
         let mut toast_layer = crate::popovers::toast::toasts(&chrome, card, &self.toast_stack);
         let find_layer = active

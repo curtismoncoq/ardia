@@ -4886,7 +4886,8 @@ impl BrowserWindowView {
             if let Some(view) = &devtools {
                 view.set_round_visible_clip(clipped_viewport);
             }
-            let pane_rect = self.active_pane(native_page, &tab.id);
+            let pane_rect =
+                super::client_frame::native_bounds(window, self.active_pane(native_page, &tab.id));
             let pane_rect = if !is_split {
                 crate::content::auto_hide::held_page(pane_rect, page_overhang)
             } else {
@@ -5122,15 +5123,29 @@ impl BrowserWindowView {
                 return drawn;
             }
             let (page_view, devtools) = natives.get(&tab.id).cloned().unwrap_or((None, None));
+            let bounds = if glide.overhang > 0. && self.state.split_of(tab.id.as_str()).is_none() {
+                crate::content::auto_hide::held_page(
+                    super::client_frame::native_bounds(window, native_page),
+                    glide.overhang,
+                )
+            } else {
+                super::client_frame::native_bounds(window, viewport)
+            };
             let dt_layout = devtools.as_ref().and_then(|_| {
                 self.host
-                    .devtools_layout(tab.id.clone(), self.devtools_container_size(viewport))
+                    .devtools_layout(tab.id.clone(), self.devtools_container_size(bounds))
             });
             let web =
                 |page_view: Option<NativeView>, devtools: Option<NativeView>, dt_layout, slots| {
-                    let clipped = page_view.is_some() && viewport.w > rect.w;
+                    let native = page_view.is_some();
+                    let clipped = native && viewport.w > rect.w;
                     let element =
                         web_slot(chrome, tab, page_view, devtools, dt_layout, corners, slots);
+                    let element = if native {
+                        super::client_frame::fit_native(viewport, bounds, element)
+                    } else {
+                        element
+                    };
                     if !clipped {
                         return element;
                     }
@@ -5202,7 +5217,7 @@ impl BrowserWindowView {
                             .unwrap_or(rect);
                         let viewport = Rect::new(
                             native_page.x + viewport.x,
-                            viewport.y,
+                            native_page.y + viewport.y,
                             viewport.w,
                             viewport.h,
                         );

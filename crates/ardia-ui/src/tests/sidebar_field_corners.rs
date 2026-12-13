@@ -18,7 +18,6 @@ fn field_corners(cx: &mut TestAppContext, browser: &Browser) -> Vec<f32> {
         let near = |a: f32, b: gpui::Pixels| (a / scale - f32::from(b)).abs() < 0.75;
         window
             .rendered_scene()
-            .flatten_groups()
             .quads
             .iter()
             .filter(|quad| {

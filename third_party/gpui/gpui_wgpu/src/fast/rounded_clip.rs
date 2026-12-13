@@ -15,6 +15,21 @@ pub(crate) struct Clip {
 }
 
 impl Clip {
+    pub(crate) fn client(scene: &Scene, width: u32, height: u32) -> Option<Self> {
+        let r = scene.client_corner_radii;
+        let radii = [
+            r.top_left.0,
+            r.top_right.0,
+            r.bottom_right.0,
+            r.bottom_left.0,
+        ];
+        (radii != [0.; 4]).then_some(Self {
+            bounds: [0., 0., width as f32, height as f32],
+            horizontal: radii,
+            vertical: radii,
+        })
+    }
+
     pub(crate) fn new(sprite: &gpui::PolychromeSprite, child: &Scene) -> Self {
         let b = sprite.bounds;
         let r = sprite.corner_radii;

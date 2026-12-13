@@ -303,7 +303,7 @@ fn record_with(
     plan_scene(
         scene,
         viewport,
-        false,
+        scene.client_corner_radii != Default::default(),
         state.native_view_holes.as_ref(),
         &mut scenes,
         &mut path_data,
@@ -804,11 +804,20 @@ pub(crate) fn draw_scene(
 
     let mut steps = Vec::new();
     let mut clip_sets = Vec::new();
+    let mut clips = Vec::new();
+    let binding =
+        crate::fast::rounded_clip::Clip::client(graph.scenes[draw.scene].scene, width, height).map(
+            |clip| {
+                clips.push(clip);
+                clip_sets.push(clips.clone());
+                0
+            },
+        );
     collect_steps(
         draw.scene,
         graph,
-        &mut Vec::new(),
-        None,
+        &mut clips,
+        binding,
         (0., 1.),
         &mut steps,
         &mut clip_sets,

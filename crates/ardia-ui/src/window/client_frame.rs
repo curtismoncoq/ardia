@@ -5,6 +5,7 @@ use gpui::{
     Styled, Tiling, Window, WindowDecorations, div, prelude::*, px,
 };
 
+use super::layout::Rect;
 use crate::window::caption_buttons::platform;
 
 pub const EDGE: f32 = 5.0;
@@ -39,8 +40,61 @@ fn open_edges(window: &Window) -> Option<Tiling> {
     }
 }
 
-pub fn decorate<T: Styled + ParentElement>(root: T, window: &Window) -> T {
+pub fn native_bounds(window: &Window, pane: Rect) -> Rect {
+    let Some(tiled) = open_edges(window) else {
+        return pane;
+    };
+    let (width, height) = crate::scale::logical_size(window.viewport_size());
+    let radius = super::layout::WINDOW_CORNER_RADIUS;
+    let clearance =
+        crate::scale::points(px((radius * (1. - std::f32::consts::FRAC_1_SQRT_2)).ceil()));
+    let left = !tiled.left && pane.x < clearance;
+    let right = !tiled.right && pane.right() > width - clearance;
+    let top = !tiled.top && pane.y < clearance;
+    let bottom = !tiled.bottom && pane.bottom() > height - clearance;
+    if (tiled.left && tiled.right)
+        || (tiled.top && tiled.bottom)
+        || !(left || right || top || bottom)
+    {
+        return pane;
+    }
+    let x = if left { clearance } else { pane.x };
+    let y = if top { clearance } else { pane.y };
+    let end = if right {
+        width - clearance
+    } else {
+        pane.right()
+    };
+    let base = if bottom {
+        height - clearance
+    } else {
+        pane.bottom()
+    };
+    Rect::new(x, y, (end - x).max(0.), (base - y).max(0.))
+}
+
+pub fn fit_native(pane: Rect, bounds: Rect, content: AnyElement) -> AnyElement {
+    if bounds == pane {
+        return content;
+    }
+    div()
+        .relative()
+        .size_full()
+        .child(
+            div()
+                .absolute()
+                .left(crate::scale::px(bounds.x - pane.x))
+                .top(crate::scale::px(bounds.y - pane.y))
+                .w(crate::scale::px(bounds.w))
+                .h(crate::scale::px(bounds.h))
+                .child(content),
+        )
+        .into_any_element()
+}
+
+pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
     let Some(tiling) = open_edges(window) else {
+        window.set_client_corner_radii(Default::default());
         return root;
     };
     let side = |edge: ResizeEdge| match edge {
@@ -73,12 +127,13 @@ pub fn decorate<T: Styled + ParentElement>(root: T, window: &Window) -> T {
             super::layout::WINDOW_CORNER_RADIUS
         })
     };
-    root.overflow_hidden()
-        .rounded_tl(radius(ResizeEdge::TopLeft))
-        .rounded_tr(radius(ResizeEdge::TopRight))
-        .rounded_bl(radius(ResizeEdge::BottomLeft))
-        .rounded_br(radius(ResizeEdge::BottomRight))
-        .child(div().absolute().inset_0().children(edges))
+    window.set_client_corner_radii(gpui::Corners {
+        top_left: radius(ResizeEdge::TopLeft),
+        top_right: radius(ResizeEdge::TopRight),
+        bottom_left: radius(ResizeEdge::BottomLeft),
+        bottom_right: radius(ResizeEdge::BottomRight),
+    });
+    root.child(div().absolute().inset_0().children(edges))
 }
 
 fn edge_grip(edge: ResizeEdge, tiling: Tiling) -> AnyElement {

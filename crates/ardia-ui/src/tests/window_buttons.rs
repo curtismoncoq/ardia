@@ -1228,16 +1228,8 @@ fn outer_corners(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> [f32
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
-        let frame = Bounds::new(Default::default(), window.viewport_size()).scale(scale);
-        window
-            .rendered_scene()
-            .polychrome_sprites
-            .iter()
-            .find(|sprite| sprite.bounds == frame && sprite.corner_radii != Default::default())
-            .map_or([0.; 4], |sprite| {
-                let r = sprite.corner_radii;
-                [r.top_left, r.top_right, r.bottom_right, r.bottom_left].map(|r| r.0 / scale)
-            })
+        let r = window.rendered_scene().client_corner_radii;
+        [r.top_left, r.top_right, r.bottom_right, r.bottom_left].map(|r| r.0 / scale)
     })
 }
 
@@ -1332,5 +1324,50 @@ fn linux_corners_follow_tiling_maximize_and_fullscreen(cx: &mut TestAppContext) 
             VisualTestContext::from_window(window, cx).update(|window, _| toggle(window));
             assert_eq!(outer_corners(window, cx), [expected; 4]);
         }
+    }
+}
+
+#[gpui::test]
+fn linux_native_content_clears_the_outer_curve_without_changing_the_page_frame(
+    cx: &mut TestAppContext,
+) {
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    browser.host.set_native_views(
+        browser.active(),
+        Some(ardia_engine::NativeViewHandle(
+            0x4210_0100 as *mut std::ffi::c_void,
+        )),
+        None,
+    );
+    for frame in [0, 4, 5, 9] {
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("pageFrame", frame)
+                    .set("tabLayout", "top"),
+                from_sync: false,
+            },
+        );
+        browser.redraw(cx);
+        browser
+            .handle
+            .update(cx, |view, window, _| {
+                let layout = view.chrome_layout().expect("layout");
+                assert_eq!(layout.frame.inset, frame as f32);
+                let scale = window.scale_factor();
+                let bounds = window
+                    .rendered_scene()
+                    .attached_native_views()
+                    .next()
+                    .expect("native page")
+                    .bounds;
+                let inset = frame.max(5) as f32;
+                assert_eq!(bounds.left().0 / scale, inset);
+                assert_eq!(layout.width - bounds.right().0 / scale, inset);
+                assert_eq!(layout.height - bounds.bottom().0 / scale, inset);
+            })
+            .expect("browser open");
     }
 }

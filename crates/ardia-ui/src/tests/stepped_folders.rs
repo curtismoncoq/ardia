@@ -43,10 +43,7 @@ fn drawn<T>(
     cx.update_window(window, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
-        read(
-            &window.rendered_scene().flatten_groups(),
-            window.scale_factor(),
-        )
+        read(window.rendered_scene(), window.scale_factor())
     })
     .expect("the window is open")
 }

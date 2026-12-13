@@ -116,6 +116,26 @@ fn harness_renders_a_quad_at_the_right_pixels() {
     assert_eq!(pixel(&pixels, 32, 1, 1), [255, 255, 255, 255]);
 }
 
+#[test]
+fn the_client_clip_erases_only_the_requested_window_corners() {
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("skipped: no wgpu adapter");
+        return;
+    };
+    let mut scene = Scene::default();
+    scene.insert_primitive(quad(sp(0., 0., 32., 32.), Hsla::from(rgba(0xff0000ff))));
+    scene.finish();
+    scene.client_corner_radii.top_left = ScaledPixels(12.);
+    scene.client_corner_radii.bottom_right = ScaledPixels(12.);
+    let pixels = harness.render(&scene, device_size(32, 32), rgba(0x00000000));
+    for (x, y) in [(0, 0), (31, 31)] {
+        assert_eq!(pixel(&pixels, 32, x, y)[3], 0);
+    }
+    for (x, y) in [(31, 0), (0, 31), (16, 16)] {
+        assert_eq!(pixel(&pixels, 32, x, y), [255, 0, 0, 255]);
+    }
+}
+
 fn knocked_out_shadow_scene(shadowed: bool, knocked_out: bool) -> Scene {
     let canvas = Bounds {
         origin: point(ScaledPixels(0.), ScaledPixels(0.)),

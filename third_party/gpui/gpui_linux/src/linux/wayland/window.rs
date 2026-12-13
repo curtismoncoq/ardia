@@ -2298,14 +2298,22 @@ impl PlatformWindow for WaylandWindow {
             state.inset(),
             state.tiling,
         );
+        let radii = state.client_corner_radii;
+        let clearance = |a: Pixels, b: Pixels| {
+            (f32::from(a.max(b)) * (1. - std::f32::consts::FRAC_1_SQRT_2)).ceil() as i32
+        };
         let window_area = Bounds::from_corners(
             gpui::point(
-                f32::from(window_area.origin.x).floor() as i32,
-                f32::from(window_area.origin.y).floor() as i32,
+                f32::from(window_area.origin.x).floor() as i32
+                    + clearance(radii.top_left, radii.bottom_left),
+                f32::from(window_area.origin.y).floor() as i32
+                    + clearance(radii.top_left, radii.top_right),
             ),
             gpui::point(
-                f32::from(window_area.right()).ceil() as i32,
-                f32::from(window_area.bottom()).ceil() as i32,
+                f32::from(window_area.right()).ceil() as i32
+                    - clearance(radii.top_right, radii.bottom_right),
+                f32::from(window_area.bottom()).ceil() as i32
+                    - clearance(radii.bottom_left, radii.bottom_right),
             ),
         );
         let Some(renderer) = &mut state.renderer else {
