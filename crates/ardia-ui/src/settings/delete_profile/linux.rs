@@ -22,6 +22,7 @@ pub(crate) fn show(
 ) -> futures::channel::oneshot::Receiver<usize> {
     let view = cx.new(|cx| DeleteProfile {
         focus: cx.focus_handle(),
+        focus_cancel_on_open: true,
         title: title.into(),
         warning: warning.into(),
         cancel: buttons[CANCEL].label().clone(),
@@ -32,6 +33,7 @@ pub(crate) fn show(
 
 struct DeleteProfile {
     focus: FocusHandle,
+    focus_cancel_on_open: bool,
     title: SharedString,
     warning: SharedString,
     cancel: SharedString,
@@ -55,7 +57,7 @@ impl Render for DeleteProfile {
         } else {
             crate::alert::default_palette(window.appearance())
         };
-        if self.focus.is_focused(window) {
+        if std::mem::take(&mut self.focus_cancel_on_open) {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| {
                 if focus.is_focused(window) {

@@ -417,12 +417,23 @@ fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestApp
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn delete_profile_translates_the_question_around_the_profile_name() {
+#[gpui::test]
+fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestAppContext) {
     use crate::i18n::{Locale, with_locale};
 
+    let handle = open_settings(cx, &MockUiHost::fresh());
     with_locale(Locale::SimplifiedChinese, || {
         let question = crate::settings::delete_profile_question("Debug {name}");
         assert_eq!(question.title, "要删除“Debug {name}”吗？");
+        let mut answer = handle
+            .update(cx, |_, window, cx| {
+                crate::prompt_confirmation(window, cx, &question)
+            })
+            .expect("settings open");
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("delete-profile-warning").is_some());
+        press(cx, handle.into(), "enter");
+        assert_eq!(answer.try_recv(), Ok(Some(false)));
     });
 }
