@@ -52,6 +52,7 @@ pub(crate) struct FrameState {
     tiles: Vec<PathTile>,
     scene_globals: Vec<GlobalParams>,
     pub(crate) native_view_holes: Option<crate::wgpu_renderer::NativeViewHoles>,
+    pub(crate) window_shaped: bool,
 }
 
 /// The GPU objects a frame is recorded with, borrowed from whoever owns them:
@@ -253,18 +254,17 @@ fn plan_scene<'a>(
         path.append_to(paths.paints, paths.curves, paths.tiles);
     }
     let index = scenes.len();
-    let mut erases = holes
+    let erases = holes
         .map(|holes| crate::wgpu_renderer::native_view_erases(&scene.native_views, holes))
         .unwrap_or_default();
     let first = erases.len();
-    erase_corners(scene, viewport, &mut erases);
     scenes.push(PlannedScene {
         scene,
         groups,
         viewport,
         tiles_start,
         clipped,
-        corners: first..erases.len(),
+        corners: first..first,
         erases,
     });
     index
@@ -340,7 +340,7 @@ fn record_with(
         ));
     }
     let viewport = (size.width.0 as u32, size.height.0 as u32);
-    plan_scene(
+    let root = plan_scene(
         scene,
         viewport,
         false,
@@ -348,6 +348,12 @@ fn record_with(
         &mut scenes,
         &mut path_data,
     );
+
+    if !state.window_shaped {
+        let plan = &mut scenes[root];
+        erase_corners(scene, viewport, &mut plan.erases);
+        plan.corners.end = plan.erases.len();
+    }
 
     let result = upload(host, &state.bind_groups, &scenes, &paints, &curves, &tiles)
         .with_context(|| {

@@ -1530,9 +1530,11 @@ mod tests {
     #[test]
     fn window_shape_follows_the_drawable_and_resets_when_maximized() {
         let size = |w| gpui::size(gpui::DevicePixels(w), gpui::DevicePixels(75));
-        let mut radii = Corners::default();
-        radii.top_left = ScaledPixels(16.);
-        radii.bottom_right = ScaledPixels(16.);
+        let radii = Corners {
+            top_left: ScaledPixels(16.),
+            bottom_right: ScaledPixels(16.),
+            ..Default::default()
+        };
         let shape = WindowShape::new(size(80), radii);
         let wider = WindowShape::new(size(120), radii);
         assert!(shape != wider);

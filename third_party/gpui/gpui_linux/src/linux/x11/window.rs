@@ -1586,6 +1586,7 @@ impl X11Window {
         self.0
             .native_views
             .shape_window(renderer.viewport_size(), scene.client_corner_radii);
+        renderer.set_window_shaped(self.0.native_views.shapes_native_window());
         let drew = renderer.draw(scene);
 
         if renderer.needs_redraw() {
