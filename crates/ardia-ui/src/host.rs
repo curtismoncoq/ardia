@@ -6,7 +6,8 @@ use ardia_engine::{
 use ardia_state::new_tab_extensions::NewTabChoice;
 use ardia_state::{Action, BrowserStore, ProfileId, TabId, WindowId};
 use ardia_theme::IconTheme;
-use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image};
+use futures::channel::oneshot;
+use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
 use crate::pages::reader::ReaderStatus;
 
@@ -1495,12 +1496,7 @@ pub struct ConfirmationPrompt<'a> {
 }
 
 impl ConfirmationPrompt<'_> {
-    pub fn show(
-        &self,
-        window: &mut gpui::Window,
-        cx: &mut App,
-        title: &str,
-    ) -> futures::channel::oneshot::Receiver<usize> {
+    pub fn show(&self, window: &mut Window, cx: &mut App, title: &str) -> oneshot::Receiver<usize> {
         #[cfg(target_os = "linux")]
         if let Some(reply) = crate::settings::delete_profile::try_show(self, window, cx, title) {
             return reply;
@@ -1530,10 +1526,10 @@ pub fn confirmation_prompt<'a>(
 }
 
 pub fn prompt_confirmation(
-    window: &mut gpui::Window,
+    window: &mut Window,
     cx: &mut App,
     question: &Confirmation,
-) -> futures::channel::oneshot::Receiver<bool> {
+) -> oneshot::Receiver<bool> {
     let shown = confirmation_prompt(
         question.destructive,
         &question.message,
@@ -1541,7 +1537,7 @@ pub fn prompt_confirmation(
         "Cancel",
     );
     let choice = shown.show(window, cx, &question.title);
-    let (answer, reply) = futures::channel::oneshot::channel();
+    let (answer, reply) = oneshot::channel();
     cx.foreground_executor()
         .spawn(async move {
             let _ = answer.send(choice.await.is_ok_and(|chosen| chosen == 0));
