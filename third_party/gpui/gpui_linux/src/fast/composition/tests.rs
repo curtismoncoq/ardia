@@ -158,3 +158,67 @@ fn the_client_clip_erases_only_the_requested_window_corners() {
         assert_eq!(image.get_pixel(x, y).0, [255, 0, 0, 255]);
     }
 }
+
+#[gpui::test]
+fn only_the_visible_scaled_native_view_receives_input_inside_the_window_curve(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{NativeView, ParentElement as _, Styled as _, div, px};
+    struct Page(NativeView);
+    impl gpui::Render for Page {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            window.set_client_corner_radii(gpui::Corners::all(px(16.)));
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size(px(4.))
+                        .child(self.0.clone()),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size(px(100.))
+                        .scale(1.25)
+                        .child(self.0.clone()),
+                )
+        }
+    }
+    let window = cx.add_window(|window, cx| {
+        Page(
+            unsafe { NativeView::new(std::ptr::NonNull::dangling(), window, cx) }
+                .expect("native view"),
+        )
+    });
+    cx.run_until_parked();
+    let id = window
+        .update(cx, |page, window, _| {
+            let scale = window.scale_factor();
+            let view = window
+                .rendered_scene()
+                .attached_native_views()
+                .next()
+                .expect("visible page");
+            let visible = view.bounds.intersect(&view.content_mask.bounds);
+            assert_eq!(visible.left().0, 5. * scale);
+            assert_eq!(visible.top().0, 5. * scale);
+            assert_eq!(view.bounds.size.width.0, 125. * scale);
+            page.0.id()
+        })
+        .unwrap();
+    for (x, expected) in [(3., None), (6., Some(id)), (110., Some(id)), (115., None)] {
+        assert_eq!(
+            cx.hit_test_native_view(window.into(), point(px(x), px(50.))),
+            expected
+        );
+    }
+}
