@@ -415,3 +415,14 @@ fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestApp
     press(cx, browser.handle.into(), "escape");
     assert_eq!(answer.try_recv(), Ok(Some(1)));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn delete_profile_translates_the_question_around_the_profile_name() {
+    use crate::i18n::{Locale, with_locale};
+
+    with_locale(Locale::SimplifiedChinese, || {
+        let question = crate::settings::delete_profile_question("Debug {name}");
+        assert_eq!(question.title, "要删除“Debug {name}”吗？");
+    });
+}
