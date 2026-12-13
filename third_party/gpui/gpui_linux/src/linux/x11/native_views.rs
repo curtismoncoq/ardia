@@ -175,6 +175,32 @@ fn x11_rectangle([x, y, width, height]: [i32; 4]) -> xproto::Rectangle {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct WindowShape {
+    size: Size<gpui::DevicePixels>,
+    radii: Corners<ScaledPixels>,
+}
+
+impl WindowShape {
+    fn new(size: Size<gpui::DevicePixels>, radii: Corners<ScaledPixels>) -> Option<Self> {
+        (radii != Corners::default()).then_some(Self { size, radii })
+    }
+
+    fn bands(self) -> Option<Vec<[i32; 4]>> {
+        let radii = self.radii;
+        let corners = [
+            radii.top_left,
+            radii.top_right,
+            radii.bottom_right,
+            radii.bottom_left,
+        ];
+        rounded_rect_bands(
+            [0, 0, self.size.width.0, self.size.height.0],
+            corners.map(|r| (f64::from(r.0), f64::from(r.0))),
+        )
+    }
+}
+
 fn rounded_rect_bands(rect: [i32; 4], radii: CornerRadii) -> Option<Vec<[i32; 4]>> {
     let [x, y, width, height] = rect;
     if width <= 0 || height <= 0 {
@@ -419,7 +445,7 @@ pub(crate) struct X11NativeViews {
     xcb: Rc<XCBConnection>,
     window: xproto::Window,
     shapes: bool,
-    window_shape: Cell<Option<([i32; 4], Corners<ScaledPixels>)>>,
+    window_shape: Cell<Option<WindowShape>>,
     scale: Cell<f32>,
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
@@ -481,28 +507,19 @@ impl X11NativeViews {
         self.shapes
     }
 
-    pub(crate) fn shape_window(&self, size: Size<ScaledPixels>, radii: Corners<ScaledPixels>) {
+    pub(crate) fn shape_window(
+        &self,
+        size: Size<gpui::DevicePixels>,
+        radii: Corners<ScaledPixels>,
+    ) {
         if !self.shapes {
             return;
         }
-        let rect = [
-            0,
-            0,
-            size.width.0.round() as i32,
-            size.height.0.round() as i32,
-        ];
-        let next = (radii != Corners::default()).then_some((rect, radii));
+        let next = WindowShape::new(size, radii);
         if self.window_shape.replace(next) == next {
             return;
         }
-        let corners = [
-            radii.top_left,
-            radii.top_right,
-            radii.bottom_right,
-            radii.bottom_left,
-        ];
-        let bands = rounded_rect_bands(rect, corners.map(|r| (f64::from(r.0), f64::from(r.0))));
-        if let Some(bands) = bands {
+        if let Some(bands) = next.and_then(WindowShape::bands) {
             self.xcb
                 .shape_rectangles(
                     shape::SO::SET,
@@ -1508,6 +1525,26 @@ mod tests {
 
     fn circles(radii: [f64; 4]) -> CornerRadii {
         radii.map(|radius| (radius, radius))
+    }
+
+    #[test]
+    fn window_shape_follows_the_drawable_and_resets_when_maximized() {
+        let size = |w| gpui::size(gpui::DevicePixels(w), gpui::DevicePixels(75));
+        let mut radii = Corners::default();
+        radii.top_left = ScaledPixels(16.);
+        radii.bottom_right = ScaledPixels(16.);
+        let shape = WindowShape::new(size(80), radii);
+        let wider = WindowShape::new(size(120), radii);
+        assert!(shape != wider);
+        for (w, frame) in [(80, shape), (120, wider)] {
+            assert_exact(
+                frame.and_then(WindowShape::bands),
+                w,
+                75,
+                circles([16., 0., 16., 0.]),
+            );
+        }
+        assert!(WindowShape::new(size(120), Corners::default()).is_none());
     }
 
     #[test]

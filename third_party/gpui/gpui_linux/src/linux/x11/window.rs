@@ -281,7 +281,7 @@ pub struct X11WindowState {
     input_handler: Option<PlatformInputHandler>,
     appearance: WindowAppearance,
     background_appearance: WindowBackgroundAppearance,
-    rounded: bool,
+    client_alpha: bool,
     maximized_vertical: bool,
     maximized_horizontal: bool,
     hidden: bool,
@@ -302,7 +302,7 @@ pub struct X11WindowState {
 
 impl X11WindowState {
     fn is_transparent(&self) -> bool {
-        self.rounded || self.background_appearance != WindowBackgroundAppearance::Opaque
+        self.client_alpha || self.background_appearance != WindowBackgroundAppearance::Opaque
     }
 
     fn update_transparency(&mut self) {
@@ -880,7 +880,7 @@ impl X11WindowState {
                 appearance,
                 handle,
                 background_appearance: WindowBackgroundAppearance::Opaque,
-                rounded: false,
+                client_alpha: false,
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
@@ -1559,15 +1559,6 @@ impl X11Window {
     pub(crate) fn draw_scene(&self, scene: &Scene) -> bool {
         let mut inner = self.0.state.borrow_mut();
         let inner = &mut *inner;
-        self.0.native_views.shape_window(
-            inner.bounds.size.scale(inner.scale_factor),
-            scene.client_corner_radii,
-        );
-        let rounded = scene.client_corner_radii != Default::default();
-        if inner.rounded != rounded {
-            inner.rounded = rounded;
-            inner.update_transparency();
-        }
         let Some(renderer) = &mut inner.renderer else {
             return false;
         };
@@ -1592,6 +1583,9 @@ impl X11Window {
             return false;
         }
 
+        self.0
+            .native_views
+            .shape_window(renderer.viewport_size(), scene.client_corner_radii);
         let drew = renderer.draw(scene);
 
         if renderer.needs_redraw() {
@@ -2235,16 +2229,10 @@ impl PlatformWindow for X11Window {
             return;
         };
 
-        match decorations {
-            WindowDecorations::Server => {
-                state.decorations = WindowDecorations::Server;
-                state.update_transparency();
-            }
-            WindowDecorations::Client => {
-                state.decorations = WindowDecorations::Client;
-                state.update_transparency();
-            }
-        }
+        state.decorations = decorations;
+        state.client_alpha =
+            decorations == WindowDecorations::Client && !self.0.native_views.shapes_native_window();
+        state.update_transparency();
 
         drop(state);
         let mut callbacks = self.0.callbacks.borrow_mut();

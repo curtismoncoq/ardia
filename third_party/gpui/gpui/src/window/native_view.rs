@@ -279,9 +279,7 @@ impl Element for NativeViewElement {
         // hitbox, which becomes the view's if a frame reuses this occurrence
         // after the first one has gone. An occurrence that is clipped away
         // paints nothing, and doesn't count as the first.
-        let original_bounds = bounds;
-        let bounds = window.native_view_bounds(bounds);
-        let is_visible = !bounds.intersect(&window.content_mask().bounds).is_empty();
+        let is_visible = !window.visible_native_view_bounds(bounds).is_empty();
         let is_shown_elsewhere = state.shown_hitbox.get().is_some_and(|shown| {
             window
                 .next_frame
@@ -296,29 +294,39 @@ impl Element for NativeViewElement {
             HitboxBehavior::Normal
         };
         let holder = window.next_frame.hitboxes.last().cloned();
-        let mut hitbox = if let Some(area) = window.native_view_area() {
-            window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-                window.insert_hitbox(bounds, behavior)
-            })
-        } else {
-            window.insert_hitbox(bounds, behavior)
-        };
+        let mut hitbox = window.insert_hitbox(bounds, behavior);
         // Both hitboxes are in window space, transformed alike.
         let holder = holder
-            .filter(|holder| {
-                holder.bounds == hitbox.bounds
-                    || (bounds != original_bounds
-                        && holder.bounds == original_bounds
-                        && window.next_frame.scene.paint_transform().is_none())
-            })
+            .filter(|holder| holder.bounds == hitbox.bounds)
             .map(|holder| holder.id);
-        if let Some(transform) = window.next_frame.scene.paint_transform() {
+        let transform = window.next_frame.scene.paint_transform();
+        let area = window.native_view_area();
+        if let Some(transform) = transform {
             let scale_factor = window.scale_factor();
-            let upright = upright_bounds(&transform, bounds.scale(scale_factor));
+            let layout = if area.is_some() {
+                window.snap_bounds(bounds)
+            } else {
+                bounds.scale(scale_factor)
+            };
+            let upright = upright_bounds(&transform, layout);
             hitbox.bounds = to_logical(upright, scale_factor);
-            if let Some(inserted) = window.next_frame.hitboxes.last_mut() {
-                inserted.bounds = hitbox.bounds;
+        }
+        if let Some(area) = area {
+            let visible = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            let fitted = visible.intersect(&area);
+            if transform.is_none() && !fitted.is_empty() && visible != fitted {
+                hitbox.bounds = Bounds::from_corners(
+                    bounds.origin + (fitted.origin - visible.origin),
+                    bounds.bottom_right() - (visible.bottom_right() - fitted.bottom_right()),
+                );
             }
+            hitbox.content_mask.bounds = hitbox.content_mask.bounds.intersect(&area);
+        }
+        if (transform.is_some() || area.is_some())
+            && let Some(inserted) = window.next_frame.hitboxes.last_mut()
+        {
+            inserted.bounds = hitbox.bounds;
+            inserted.content_mask = hitbox.content_mask;
         }
         if shows_view {
             crate::fast::composition::note_native_view_placement(window);
@@ -421,24 +429,11 @@ impl Window {
 
     #[allow(missing_docs)]
     pub fn visible_native_view_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-        let visible = bounds.intersect(&self.content_mask().bounds);
-        self.native_view_area()
-            .map_or(visible, |area| visible.intersect(&area))
-    }
-
-    fn native_view_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
         let Some(area) = self.native_view_area() else {
-            return bounds;
+            return bounds.intersect(&self.content_mask().bounds);
         };
-        let visible = bounds.intersect(&self.content_mask().bounds);
-        let fitted = visible.intersect(&area);
-        if visible.is_empty() || visible == fitted {
-            return bounds;
-        }
-        Bounds::from_corners(
-            bounds.origin + (fitted.origin - visible.origin),
-            bounds.bottom_right() - (visible.bottom_right() - fitted.bottom_right()),
-        )
+        let (bounds, mask) = self.hitbox_geometry(bounds, self.content_mask());
+        bounds.intersect(&mask.bounds).intersect(&area)
     }
 
     /// Tells the platform which native view, if any, the focused handle belongs to.
