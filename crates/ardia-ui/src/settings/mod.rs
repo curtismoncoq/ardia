@@ -1,6 +1,8 @@
 pub mod automations;
 pub mod containers;
 pub mod data;
+#[cfg(target_os = "linux")]
+pub(crate) mod delete_profile;
 pub mod destination;
 pub mod engines;
 pub mod extras;
@@ -2836,13 +2838,15 @@ pub fn sidebar_material(spec: gpui::BackdropLayerSpec) -> gpui::BackdropLayerSpe
     }
 }
 
+pub(crate) const DELETE_PROFILE_WARNING: &str =
+    "All data associated with this Profile will be removed. This action cannot be undone.";
+pub(crate) const DELETE_PROFILE: &str = "Delete Profile";
+
 pub fn delete_profile_question(name: &str) -> crate::host::Confirmation {
     crate::host::Confirmation {
         title: format!("Delete \u{201c}{name}\u{201d}?"),
-        message:
-            "All data associated with this Profile will be removed. This action cannot be undone."
-                .to_owned(),
-        confirm: "Delete Profile".to_owned(),
+        message: DELETE_PROFILE_WARNING.to_owned(),
+        confirm: DELETE_PROFILE.to_owned(),
         destructive: true,
     }
 }

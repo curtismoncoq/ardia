@@ -336,3 +336,28 @@ fn closing_a_profile_sheet_gives_the_keyboard_back_to_the_window(cx: &mut TestAp
         .expect("the window is open");
     assert!(back, "focus returns to the window that opened the sheet");
 }
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut TestAppContext) {
+    let handle = open_settings(cx, &MockUiHost::fresh());
+    let window = handle.into();
+    for key in ["enter", "escape"] {
+        let mut answer = handle
+            .update(cx, |_, window, cx| {
+                crate::prompt_confirmation(
+                    window,
+                    cx,
+                    &crate::settings::delete_profile_question("Debug"),
+                )
+            })
+            .expect("settings open");
+        let cancel = ring(cx, window).expect("Cancel starts focused");
+        if key == "escape" {
+            cx.simulate_keystrokes(window, "tab");
+            assert!(ring(cx, window).expect("Delete is focused").left() > cancel.left());
+        }
+        press(cx, window, key);
+        assert_eq!(answer.try_recv(), Ok(Some(false)));
+    }
+}

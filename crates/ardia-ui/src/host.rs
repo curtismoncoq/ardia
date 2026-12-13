@@ -1494,6 +1494,24 @@ pub struct ConfirmationPrompt<'a> {
     pub buttons: [gpui::PromptButton; 2],
 }
 
+impl ConfirmationPrompt<'_> {
+    pub fn show(
+        &self,
+        window: &mut gpui::Window,
+        cx: &mut App,
+        title: &str,
+    ) -> futures::channel::oneshot::Receiver<usize> {
+        #[cfg(target_os = "linux")]
+        if self.level == gpui::PromptLevel::Critical
+            && self.detail == Some(crate::settings::DELETE_PROFILE_WARNING)
+            && self.buttons[0].label().as_ref() == crate::settings::DELETE_PROFILE
+        {
+            return crate::settings::delete_profile::show(window, cx, title, &self.buttons);
+        }
+        window.prompt(self.level, title, self.detail, &self.buttons, cx)
+    }
+}
+
 pub fn confirmation_prompt<'a>(
     destructive: bool,
     message: &'a str,
@@ -1525,13 +1543,7 @@ pub fn prompt_confirmation(
         &question.confirm,
         "Cancel",
     );
-    let choice = window.prompt(
-        shown.level,
-        &question.title,
-        shown.detail,
-        &shown.buttons,
-        cx,
-    );
+    let choice = shown.show(window, cx, &question.title);
     let (answer, reply) = futures::channel::oneshot::channel();
     cx.foreground_executor()
         .spawn(async move {
