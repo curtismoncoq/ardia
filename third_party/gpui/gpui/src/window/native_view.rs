@@ -279,6 +279,8 @@ impl Element for NativeViewElement {
         // hitbox, which becomes the view's if a frame reuses this occurrence
         // after the first one has gone. An occurrence that is clipped away
         // paints nothing, and doesn't count as the first.
+        let original_bounds = bounds;
+        let bounds = window.native_view_bounds(bounds);
         let is_visible = !bounds.intersect(&window.content_mask().bounds).is_empty();
         let is_shown_elsewhere = state.shown_hitbox.get().is_some_and(|shown| {
             window
@@ -294,10 +296,21 @@ impl Element for NativeViewElement {
             HitboxBehavior::Normal
         };
         let holder = window.next_frame.hitboxes.last().cloned();
-        let mut hitbox = window.insert_hitbox(bounds, behavior);
+        let mut hitbox = if let Some(area) = window.native_view_area() {
+            window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+                window.insert_hitbox(bounds, behavior)
+            })
+        } else {
+            window.insert_hitbox(bounds, behavior)
+        };
         // Both hitboxes are in window space, transformed alike.
         let holder = holder
-            .filter(|holder| holder.bounds == hitbox.bounds)
+            .filter(|holder| {
+                holder.bounds == hitbox.bounds
+                    || (bounds != original_bounds
+                        && holder.bounds == original_bounds
+                        && window.next_frame.scene.paint_transform().is_none())
+            })
             .map(|holder| holder.id);
         if let Some(transform) = window.next_frame.scene.paint_transform() {
             let scale_factor = window.scale_factor();
@@ -394,6 +407,40 @@ impl Element for NativeViewElement {
 }
 
 impl Window {
+    fn native_view_area(&self) -> Option<Bounds<Pixels>> {
+        if self.client_corner_radii == Corners::default()
+            || self.platform_window.shapes_native_window()
+        {
+            return None;
+        }
+        Some(crate::native_view_area(
+            Bounds::new(Default::default(), self.viewport_size()),
+            self.client_corner_radii,
+        ))
+    }
+
+    #[allow(missing_docs)]
+    pub fn visible_native_view_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let visible = bounds.intersect(&self.content_mask().bounds);
+        self.native_view_area()
+            .map_or(visible, |area| visible.intersect(&area))
+    }
+
+    fn native_view_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let Some(area) = self.native_view_area() else {
+            return bounds;
+        };
+        let visible = bounds.intersect(&self.content_mask().bounds);
+        let fitted = visible.intersect(&area);
+        if visible.is_empty() || visible == fitted {
+            return bounds;
+        }
+        Bounds::from_corners(
+            bounds.origin + (fitted.origin - visible.origin),
+            bounds.bottom_right() - (visible.bottom_right() - fitted.bottom_right()),
+        )
+    }
+
     /// Tells the platform which native view, if any, the focused handle belongs to.
     pub(super) fn sync_native_view_focus(&mut self) {
         self.native_views.retain(|view| view.strong_count() > 0);

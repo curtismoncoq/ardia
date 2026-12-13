@@ -133,7 +133,7 @@ fn partial_or_split_layers_require_replay_even_when_primitives_match() {
 }
 
 #[test]
-fn the_client_clip_leaves_only_the_requested_corners_at_the_clear_color() {
+fn the_client_clip_erases_only_the_requested_window_corners() {
     let mut renderer = WgpuHeadlessRenderer::new().expect("the corner test needs WGPU");
     let mut scene = Scene::default();
     let bounds = Bounds::new(
@@ -152,7 +152,7 @@ fn the_client_clip_leaves_only_the_requested_corners_at_the_clear_color() {
     let extent = size(gpui::DevicePixels(32), gpui::DevicePixels(32));
     let image = renderer.render_scene_to_image(&scene, extent).unwrap();
     for (x, y) in [(0, 0), (31, 31)] {
-        assert_eq!(image.get_pixel(x, y).0, [0, 0, 0, 255]);
+        assert_eq!(image.get_pixel(x, y).0, [0, 0, 0, 0]);
     }
     for (x, y) in [(31, 0), (0, 31), (16, 16)] {
         assert_eq!(image.get_pixel(x, y).0, [255, 0, 0, 255]);

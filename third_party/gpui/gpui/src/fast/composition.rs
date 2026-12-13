@@ -1529,6 +1529,7 @@ fn ordered_plain_scene(
         }
     }
     ordered.finish();
+    ordered.client_corner_radii = scene.client_corner_radii;
     if let Some(elapsed) = scene.last_animation_elapsed {
         ordered.advance_animations(elapsed);
     }

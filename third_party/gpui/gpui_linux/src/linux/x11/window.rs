@@ -281,6 +281,7 @@ pub struct X11WindowState {
     input_handler: Option<PlatformInputHandler>,
     appearance: WindowAppearance,
     background_appearance: WindowBackgroundAppearance,
+    rounded: bool,
     maximized_vertical: bool,
     maximized_horizontal: bool,
     hidden: bool,
@@ -301,8 +302,7 @@ pub struct X11WindowState {
 
 impl X11WindowState {
     fn is_transparent(&self) -> bool {
-        self.decorations == WindowDecorations::Client
-            || self.background_appearance != WindowBackgroundAppearance::Opaque
+        self.rounded || self.background_appearance != WindowBackgroundAppearance::Opaque
     }
 
     fn update_transparency(&mut self) {
@@ -880,6 +880,7 @@ impl X11WindowState {
                 appearance,
                 handle,
                 background_appearance: WindowBackgroundAppearance::Opaque,
+                rounded: false,
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
@@ -1558,6 +1559,15 @@ impl X11Window {
     pub(crate) fn draw_scene(&self, scene: &Scene) -> bool {
         let mut inner = self.0.state.borrow_mut();
         let inner = &mut *inner;
+        self.0.native_views.shape_window(
+            inner.bounds.size.scale(inner.scale_factor),
+            scene.client_corner_radii,
+        );
+        let rounded = scene.client_corner_radii != Default::default();
+        if inner.rounded != rounded {
+            inner.rounded = rounded;
+            inner.update_transparency();
+        }
         let Some(renderer) = &mut inner.renderer else {
             return false;
         };
@@ -2008,6 +2018,10 @@ impl PlatformWindow for X11Window {
 
     fn on_native_view_focused(&self, callback: Box<dyn FnMut(gpui::NativeViewId)>) {
         self.0.native_views.set_focused_callback(callback);
+    }
+
+    fn shapes_native_window(&self) -> bool {
+        self.0.native_views.shapes_native_window()
     }
 
     fn routes_native_view_input(&self) -> bool {

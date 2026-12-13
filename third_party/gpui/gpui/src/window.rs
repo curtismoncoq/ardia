@@ -1600,6 +1600,23 @@ struct UploadedAtlasEntry {
     tiles: SmallVec<[(crate::AtlasKey, crate::AtlasTextureId, crate::TileId); 2]>,
 }
 
+#[allow(missing_docs)]
+pub fn native_view_area(bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Bounds<Pixels> {
+    let clearance = |a: Pixels, b: Pixels| {
+        px((f32::from(a.max(b)) * (1. - std::f32::consts::FRAC_1_SQRT_2)).ceil())
+    };
+    Bounds::from_corners(
+        crate::point(
+            bounds.left() + clearance(radii.top_left, radii.bottom_left),
+            bounds.top() + clearance(radii.top_left, radii.top_right),
+        ),
+        crate::point(
+            bounds.right() - clearance(radii.top_right, radii.bottom_right),
+            bounds.bottom() - clearance(radii.bottom_left, radii.bottom_right),
+        ),
+    )
+}
+
 /// Holds the state for a specific window.
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,

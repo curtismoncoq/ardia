@@ -419,6 +419,7 @@ pub(crate) struct X11NativeViews {
     xcb: Rc<XCBConnection>,
     window: xproto::Window,
     shapes: bool,
+    window_shape: Cell<Option<([i32; 4], Corners<ScaledPixels>)>>,
     scale: Cell<f32>,
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
@@ -464,6 +465,7 @@ impl X11NativeViews {
             xcb,
             window,
             shapes,
+            window_shape: Cell::default(),
             scale: Cell::new(1.),
             views: RefCell::default(),
             stacked: RefCell::default(),
@@ -473,6 +475,58 @@ impl X11NativeViews {
             host_visual: Cell::new(None),
             input: RefCell::new(None),
         })
+    }
+
+    pub(crate) fn shapes_native_window(&self) -> bool {
+        self.shapes
+    }
+
+    pub(crate) fn shape_window(&self, size: Size<ScaledPixels>, radii: Corners<ScaledPixels>) {
+        if !self.shapes {
+            return;
+        }
+        let rect = [
+            0,
+            0,
+            size.width.0.round() as i32,
+            size.height.0.round() as i32,
+        ];
+        let next = (radii != Corners::default()).then_some((rect, radii));
+        if self.window_shape.replace(next) == next {
+            return;
+        }
+        let corners = [
+            radii.top_left,
+            radii.top_right,
+            radii.bottom_right,
+            radii.bottom_left,
+        ];
+        let bands = rounded_rect_bands(rect, corners.map(|r| (f64::from(r.0), f64::from(r.0))));
+        if let Some(bands) = bands {
+            self.xcb
+                .shape_rectangles(
+                    shape::SO::SET,
+                    shape::SK::BOUNDING,
+                    xproto::ClipOrdering::UNSORTED,
+                    self.window,
+                    0,
+                    0,
+                    &bands.into_iter().map(x11_rectangle).collect::<Vec<_>>(),
+                )
+                .log_err();
+        } else {
+            self.xcb
+                .shape_mask(
+                    shape::SO::SET,
+                    shape::SK::BOUNDING,
+                    self.window,
+                    0,
+                    0,
+                    x11rb::NONE,
+                )
+                .log_err();
+        }
+        self.xcb.flush().log_err();
     }
 
     pub(crate) fn set_hit_test_callback(&self, callback: HitTestCallback) {

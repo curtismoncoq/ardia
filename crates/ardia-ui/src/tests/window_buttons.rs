@@ -1371,3 +1371,67 @@ fn linux_native_content_clears_the_outer_curve_without_changing_the_page_frame(
             .expect("browser open");
     }
 }
+
+#[gpui::test]
+fn linux_frame_keeps_the_split_seam_and_tiled_edges_flush(cx: &mut TestAppContext) {
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://second.example");
+    for (index, tab) in [first.clone(), second.clone()].into_iter().enumerate() {
+        browser.host.set_native_views(
+            tab,
+            Some(ardia_engine::NativeViewHandle(
+                (0x4210_0200 + index) as *mut std::ffi::c_void,
+            )),
+            None,
+        );
+    }
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("pageFrame", 0)
+                .set("tabLayout", "top")
+                .set("interfaceScale", 1.1),
+            from_sync: false,
+        },
+    );
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![first, second],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    cx.simulate_window_decorations_change(
+        browser.handle.into(),
+        gpui::Decorations::Client {
+            tiling: gpui::Tiling {
+                right: true,
+                ..Default::default()
+            },
+        },
+    );
+    browser.redraw(cx);
+    browser
+        .handle
+        .update(cx, |view, window, _| {
+            let mut panes = window
+                .rendered_scene()
+                .attached_native_views()
+                .map(|view| view.bounds)
+                .collect::<Vec<_>>();
+            panes.sort_by(|a, b| a.left().0.total_cmp(&b.left().0));
+            assert_eq!(panes.len(), 2);
+            assert_eq!(panes[0].left().0, 5. * window.scale_factor());
+            let gap = view.chrome_layout().expect("layout").frame.split_gap;
+            let seam = panes[1].left().0 - panes[0].right().0;
+            assert!((seam - gap * 1.1 * window.scale_factor()).abs() <= 1.);
+            assert_eq!(
+                panes[1].right().0,
+                f32::from(window.viewport_size().width) * window.scale_factor()
+            );
+        })
+        .expect("browser open");
+}
