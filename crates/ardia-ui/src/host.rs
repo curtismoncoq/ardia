@@ -1504,8 +1504,8 @@ impl ConfirmationPrompt<'_> {
         #[cfg(target_os = "linux")]
         if let Some(warning) = self.detail
             && self.level == gpui::PromptLevel::Critical
-            && warning == crate::settings::DELETE_PROFILE_WARNING
-            && self.buttons[0].label().as_ref() == crate::settings::DELETE_PROFILE
+            && warning == crate::settings::delete_profile::DELETE_PROFILE_WARNING
+            && self.buttons[0].label().as_ref() == crate::settings::delete_profile::DELETE_PROFILE
         {
             return crate::settings::delete_profile::show(
                 window,
