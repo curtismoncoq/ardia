@@ -192,42 +192,45 @@ export async function backfillLegacyInstalls(
     const email = `anon-${installId.toLowerCase()}@anon.ardia.dev`;
     const analyticsOptIn = item.analyticsOptIn ?? true;
 
-    const createdUsers = await db
-      .insert(userTable)
-      .values({
-        id: userId,
-        name: displayName,
-        email,
-        emailVerified: false,
-        role: "member",
-        isAnonymous: true,
-        analyticsOptIn,
-        legacyInstallId: installId,
-        migratedFromLegacyAt: now,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoNothing()
-      .returning();
-    if (createdUsers.length === 0) {
-      skipped++;
-      continue;
-    }
-    const linked = await db
-      .insert(anonInstallLinks)
-      .values({
-        installId,
-        userId,
-        platform: item.platform ?? "desktop",
-        legacyDisplayName: displayName,
-        migratedFromLegacy: true,
-        pendingClaim: true,
-        linkedAt: now,
-      })
-      .onConflictDoNothing()
-      .returning();
-    if (linked.length === 0) {
-      await db.delete(userTable).where(eq(userTable.id, userId));
+    const insertedItem = await db.transaction(async (tx) => {
+      const createdUsers = await tx
+        .insert(userTable)
+        .values({
+          id: userId,
+          name: displayName,
+          email,
+          emailVerified: false,
+          role: "member",
+          isAnonymous: true,
+          analyticsOptIn,
+          legacyInstallId: installId,
+          migratedFromLegacyAt: now,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (createdUsers.length === 0) return false;
+      const linked = await tx
+        .insert(anonInstallLinks)
+        .values({
+          installId,
+          userId,
+          platform: item.platform ?? "desktop",
+          legacyDisplayName: displayName,
+          migratedFromLegacy: true,
+          pendingClaim: true,
+          linkedAt: now,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (linked.length === 0) {
+        await tx.delete(userTable).where(eq(userTable.id, userId));
+        return false;
+      }
+      return true;
+    });
+    if (!insertedItem) {
       skipped++;
       continue;
     }
@@ -275,38 +278,42 @@ export async function linkOrClaimLegacyInstallForUser(
 
   if (!existing) {
     const now = new Date();
-    const inserted = await db
-      .insert(anonInstallLinks)
-      .values({
-        installId,
-        userId: actor.id,
-        platform,
-        legacyDisplayName: displayName,
-        migratedFromLegacy: true,
-        linkedAt: now,
-      })
-      .onConflictDoNothing()
-      .returning();
-    if (inserted.length === 0) {
+    const linked = await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(anonInstallLinks)
+        .values({
+          installId,
+          userId: actor.id,
+          platform,
+          legacyDisplayName: displayName,
+          migratedFromLegacy: true,
+          linkedAt: now,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (inserted.length === 0) return false;
+      const patch: Partial<typeof userTable.$inferInsert> = { updatedAt: now };
+      if (!actor.legacyInstallId) {
+        patch.legacyInstallId = installId;
+        patch.migratedFromLegacyAt = now;
+      }
+      if (typeof analyticsOptIn === "boolean") {
+        patch.analyticsOptIn = analyticsOptIn;
+      }
+      await tx.update(userTable).set(patch).where(eq(userTable.id, actor.id));
+      await tx.insert(auditLog).values({
+        id: randomUUID(),
+        actorUserId: actor.id,
+        action: "auth.anon.link",
+        targetType: "anon_install",
+        targetId: installId,
+        detail: { platform, legacyDisplayName: displayName },
+      });
+      return true;
+    });
+    if (!linked) {
       return linkOrClaimLegacyInstallForUser(db, actor, installId, platform, analyticsOptIn, provenAnonUserId);
     }
-    const patch: Partial<typeof userTable.$inferInsert> = { updatedAt: now };
-    if (!actor.legacyInstallId) {
-      patch.legacyInstallId = installId;
-      patch.migratedFromLegacyAt = now;
-    }
-    if (typeof analyticsOptIn === "boolean") {
-      patch.analyticsOptIn = analyticsOptIn;
-    }
-    await db.update(userTable).set(patch).where(eq(userTable.id, actor.id));
-    await db.insert(auditLog).values({
-      id: randomUUID(),
-      actorUserId: actor.id,
-      action: "auth.anon.link",
-      targetType: "anon_install",
-      targetId: installId,
-      detail: { platform, legacyDisplayName: displayName },
-    });
     const linkedInstallIds = await listLinkedInstallIds(db, actor.id);
     return {
       ok: true,
